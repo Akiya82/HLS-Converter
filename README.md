@@ -108,6 +108,8 @@ Install-Module Pester -Scope CurrentUser
 Install-Module PSScriptAnalyzer -Scope CurrentUser
 ```
 
+GitHub Actions provisions `ffprobe` explicitly on the `windows-2025` runner before executing the suite. Local development still requires `ffmpeg` and `ffprobe` to be available in `PATH`.
+
 Current automated coverage focuses on:
 
 - relative module loading
@@ -115,6 +117,7 @@ Current automated coverage focuses on:
 - MinIO process invocation
 - upload queue behavior
 - shared single-item orchestration
+- `ffprobe`-driven conversion logic through an internal module wrapper that is mocked in unit tests
 
 ## Notes
 

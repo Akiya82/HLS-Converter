@@ -11,7 +11,7 @@ Describe "Minio-Utilities" {
 
                 $result = Resolve-MinioClientPath
 
-                $result | Should Be "C:\Tools\mc.exe"
+                $result | Should -Be "C:\Tools\mc.exe"
                 Assert-MockCalled Get-Command -Exactly 1
             }
 
@@ -21,7 +21,7 @@ Describe "Minio-Utilities" {
 
                 $result = Resolve-MinioClientPath
 
-                $result | Should Be "mc.exe"
+                $result | Should -Be "mc.exe"
             }
 
         }
@@ -34,9 +34,9 @@ Describe "Minio-Utilities" {
 
                 $result = SyncBucketFiles -LocalPath "D:\out" -UploadPath "media/series/demo" -ClientExecutablePath "C:\Tools\mc.exe"
 
-                $result.Success | Should Be $true
-                $result.ExitCode | Should Be 0
-                $result.CommandLine | Should Match "mc\.exe"
+                $result.Success | Should -Be $true
+                $result.ExitCode | Should -Be 0
+                $result.CommandLine | Should -Match "mc\.exe"
                 Assert-MockCalled Start-Process -Exactly 1 -ParameterFilter {
                     $FilePath -eq "C:\Tools\mc.exe" -and
                     $ArgumentList[0] -eq "cp" -and
@@ -51,9 +51,9 @@ Describe "Minio-Utilities" {
 
                 $result = SyncBucketFiles -LocalPath "D:\out" -UploadPath "media/series/demo" -ClientExecutablePath "C:\Tools\mc.exe"
 
-                $result.Success | Should Be $false
-                $result.ExitCode | Should Be 5
-                $result.ErrorMessage | Should Match "mc upload"
+                $result.Success | Should -Be $false
+                $result.ExitCode | Should -Be 5
+                $result.ErrorMessage | Should -Match "mc upload"
             }
         }
     }

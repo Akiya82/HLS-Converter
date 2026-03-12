@@ -23,6 +23,9 @@ Invoke-Pester -Path .\Tests
 ```
 
 This command also runs `PSScriptAnalyzer` against `Convert.*.ps1` and `Modules/*.psm1`.
+The repository test suite targets Pester 5 syntax and behavior.
+
+GitHub Actions provisions `ffprobe` on the `windows-2025` runner before running the suite. Local development still requires `ffmpeg` and `ffprobe` in `PATH`.
 
 Use dry-run mode when validating conversion or upload changes:
 

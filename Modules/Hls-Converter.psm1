@@ -139,6 +139,36 @@ function Resolve-HlsChoice {
     return Read-HlsChoice -PromptState $PromptState -Prompt $Prompt -Default $Default -NonInteractive:$NonInteractive
 }
 
+function Resolve-HlsFfprobeExecutablePath {
+    [CmdletBinding()]
+    param()
+
+    $ffprobeCommand = Get-Command -Name 'ffprobe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($ffprobeCommand) {
+        return $ffprobeCommand.Source
+    }
+
+    throw 'ffprobe is required but was not found in PATH. Install ffmpeg/ffprobe or update PATH before running HLS conversion.'
+}
+
+function Get-HlsMediaInfo {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$SourcePath
+    )
+
+    $ffprobePath = Resolve-HlsFfprobeExecutablePath
+    $ffprobeArgs = @('-v', 'error', '-show_streams', '-show_format', '-of', 'json', '-i', (Convert-PathForFFmpegExec $SourcePath))
+    $ffprobeJson = & $ffprobePath @ffprobeArgs
+
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace(($ffprobeJson -join ''))) {
+        throw "ffprobe could not read file: $SourcePath"
+    }
+
+    return $ffprobeJson | ConvertFrom-Json
+}
+
 function Resolve-HlsMediaType {
     [CmdletBinding()]
     param(
@@ -682,13 +712,7 @@ function Invoke-HlsConversion {
         }
     }
 
-    $ffprobeArgs = @('-v', 'error', '-show_streams', '-show_format', '-of', 'json', '-i', (Convert-PathForFFmpegExec $sourcePath))
-    $ffprobeJson = & ffprobe @ffprobeArgs
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace(($ffprobeJson -join ''))) {
-        throw "ffprobe could not read file: $sourcePath"
-    }
-
-    $mediaInfo = $ffprobeJson | ConvertFrom-Json
+    $mediaInfo = Get-HlsMediaInfo -SourcePath $sourcePath
     $videoStream = $mediaInfo.streams | Where-Object { $_.codec_type -eq 'video' } | Select-Object -First 1
     $audioStreams = $mediaInfo.streams | Where-Object { $_.codec_type -eq 'audio' }
     $subtitleStreams = $mediaInfo.streams | Where-Object { $_.codec_type -eq 'subtitle' }
@@ -1058,7 +1082,7 @@ function Invoke-HlsQueueWorkflow {
     $mediaType = Resolve-HlsMediaType -Value $MediaType -PromptState $promptState -Prompt 'Media type: 1 = series, 2 = movie, 3 = music (default 1)' -Default 'series' -NonInteractive:$NonInteractive
     $increaseVol = Read-HlsYesNo -PromptState $promptState -Prompt 'Increase audio volume by 3dB?' -Default $false -NonInteractive:$NonInteractive
 
-    $mediaInfo = ffprobe -v error -show_streams -show_format -of json -i (Convert-PathForFFmpegExec $firstVideoPath) | ConvertFrom-Json
+    $mediaInfo = Get-HlsMediaInfo -SourcePath $firstVideoPath
     $audioStreams = $mediaInfo.streams | Where-Object { $_.codec_type -eq 'audio' }
     $subtitleStreams = $mediaInfo.streams | Where-Object { $_.codec_type -eq 'subtitle' }
 
@@ -1197,7 +1221,7 @@ function Invoke-HlsQueueWorkflow {
 
             $episodeInternalAudioIndex = $null
             if (-not $useExternalAudio -and $audioSelectionMode) {
-                $episodeMediaInfo = ffprobe -v error -show_streams -show_format -of json -i (Convert-PathForFFmpegExec $videoFile.FullName) | ConvertFrom-Json
+                $episodeMediaInfo = Get-HlsMediaInfo -SourcePath $videoFile.FullName
                 $episodeAudioStreams = $episodeMediaInfo.streams | Where-Object { $_.codec_type -eq 'audio' }
                 $resolvedAudio = Resolve-InternalAudioSelection -AudioStreams $episodeAudioStreams -SelectionMode $audioSelectionMode -ReferenceProfile $selectedInternalAudioProfile -VideoPath $videoFile.FullName
                 $episodeInternalAudioIndex = [int]$resolvedAudio.Stream.index

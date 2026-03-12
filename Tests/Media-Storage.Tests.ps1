@@ -11,9 +11,9 @@ Describe "Media-Storage" {
                 $storagePlan = Get-MediaStoragePlan -NameMovie "demo" -OutputPath "D:\out\01" -MediaType "series" -S3Storage "1" -BucketName "demo-bucket" -StorageAlias "media"
                 $resolvedPlan = Resolve-MediaStoragePlan -StoragePlan $storagePlan
 
-                $resolvedPlan.Backend | Should Be "minio"
-                $resolvedPlan.ClientExecutablePath | Should Be "C:\Tools\mc.exe"
-                $resolvedPlan.TargetPath | Should Be "media/series/demo"
+                $resolvedPlan.Backend | Should -Be "minio"
+                $resolvedPlan.ClientExecutablePath | Should -Be "C:\Tools\mc.exe"
+                $resolvedPlan.TargetPath | Should -Be "media/series/demo"
             }
         }
 
@@ -41,10 +41,10 @@ Describe "Media-Storage" {
 
                 $result = Invoke-MediaUploadWorker -StoragePlan $storagePlan -Episode "01" -SourcePath "D:\input\01.mkv"
 
-                ($result.PSTypeNames -contains "HlsUploadResult") | Should Be $true
-                $result.Success | Should Be $true
-                $result.Backend | Should Be "minio"
-                $result.TargetPath | Should Be "media/series/demo"
+                ($result.PSTypeNames -contains "HlsUploadResult") | Should -Be $true
+                $result.Success | Should -Be $true
+                $result.Backend | Should -Be "minio"
+                $result.TargetPath | Should -Be "media/series/demo"
                 Assert-MockCalled SyncBucketFiles -Exactly 1 -ParameterFilter {
                     $ClientExecutablePath -eq "C:\Tools\mc.exe"
                 }
@@ -73,9 +73,9 @@ Describe "Media-Storage" {
 
                 $result = Invoke-MediaUploadWorker -StoragePlan $storagePlan -Episode "01" -SourcePath "D:\input\01.mkv"
 
-                $result.Success | Should Be $false
-                $result.ExitCode | Should Be 12
-                $result.ErrorMessage | Should Match "mc upload"
+                $result.Success | Should -Be $false
+                $result.ExitCode | Should -Be 12
+                $result.ErrorMessage | Should -Match "mc upload"
             }
 
             It "supports an offline dry-run for MinIO" {
@@ -101,8 +101,8 @@ Describe "Media-Storage" {
 
                 $result = Invoke-MediaUploadWorker -StoragePlan $storagePlan -Episode "01" -SourcePath "D:\input\01.mkv" -DryRun
 
-                $result.Success | Should Be $true
-                $result.CommandLine | Should Match "mc\.exe"
+                $result.Success | Should -Be $true
+                $result.CommandLine | Should -Match "mc\.exe"
             }
         }
     }

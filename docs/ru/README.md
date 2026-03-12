@@ -108,6 +108,8 @@ Install-Module Pester -Scope CurrentUser
 Install-Module PSScriptAnalyzer -Scope CurrentUser
 ```
 
+GitHub Actions явно подготавливает `ffprobe` на раннере `windows-2025` перед запуском suite. Для локальной разработки `ffmpeg` и `ffprobe` по-прежнему должны быть доступны в `PATH`.
+
 Текущее автоматизированное покрытие в основном проверяет:
 
 - относительную загрузку модулей
@@ -115,6 +117,7 @@ Install-Module PSScriptAnalyzer -Scope CurrentUser
 - вызов MinIO-процессов
 - поведение очереди загрузки
 - общий single-item orchestration
+- логику конвертации, использующую внутреннюю обёртку над `ffprobe`, которая мокается в unit-тестах
 
 ## Заметки
 

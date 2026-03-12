@@ -11,7 +11,7 @@ The wrappers should stay thin. Reusable behavior belongs in modules.
 ## Module Ownership
 
 - `Modules/Hls-Converter.psm1`
-  Owns the top-level orchestration workflows, prompt/input handling, queue discovery, media matching, audio/subtitle selection, output path building, and ffmpeg/HLS conversion decisions.
+  Owns the top-level orchestration workflows, prompt/input handling, queue discovery, media matching, audio/subtitle selection, output path building, ffprobe metadata discovery, and ffmpeg/HLS conversion decisions.
 - `Modules/Media-Storage.psm1`
   Owns storage backend normalization, upload plan construction, plan resolution, and the standardized upload result shape used by synchronous and background uploads.
 - `Modules/Upload-Queue.psm1`
@@ -84,9 +84,9 @@ If a change affects bucket naming, alias resolution, target path shape, or uploa
 ## Test Map
 
 - `Tests/Hls-Converter.Tests.ps1`
-  Covers module import, import-time naming warnings, selected internal helper contracts through `InModuleScope`, and the shared single-item conversion/upload orchestration path.
+  Covers module import, import-time naming warnings, selected internal helper contracts through `InModuleScope`, the internal ffprobe wrapper contract, and the shared single-item conversion/upload orchestration path.
 - `Tests/ScriptAnalyzer.Tests.ps1`
-  Covers repository lint enforcement for `Convert.*.ps1` and `Modules/*.psm1` through the shared Pester test entrypoint.
+  Covers repository lint enforcement for `Convert.*.ps1` and `Modules/*.psm1` through the shared Pester 5 test entrypoint.
 - `Tests/Media-Storage.Tests.ps1`
   Covers storage plan resolution and standardized upload worker behavior for MinIO paths.
 - `Tests/Minio-Utilities.Tests.ps1`
@@ -94,4 +94,4 @@ If a change affects bucket naming, alias resolution, target path shape, or uploa
 - `Tests/Upload-Queue.Tests.ps1`
   Covers job creation, completed job collection, and queue slot waiting behavior.
 
-Coverage is strongest around orchestration, storage planning, MinIO process invocation, upload queue behavior, and production PowerShell linting. It is weaker around full ffmpeg conversion details, Yandex upload behavior, and legacy helpers.
+Coverage is strongest around orchestration, storage planning, MinIO process invocation, upload queue behavior, internal ffprobe-mediated media inspection, and production PowerShell linting. It is weaker around full ffmpeg conversion details, Yandex upload behavior, and legacy helpers.
