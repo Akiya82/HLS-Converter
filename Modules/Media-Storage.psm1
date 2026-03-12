@@ -1,16 +1,21 @@
 #Requires -Version 7
 
-Import-Module "D:\Repositories\Apps\HLS-Converter\Modules\Minio-Utilities.psm1"
-Import-Module "D:\Repositories\Apps\HLS-Converter\Modules\YandexS3.psm1"
+Import-Module (Join-Path $PSScriptRoot 'Minio-Utilities.psm1')
+Import-Module (Join-Path $PSScriptRoot 'YandexS3.psm1')
 
 function Get-MediaStorageBackend {
+    [CmdletBinding()]
     param([string]$S3Storage)
 
-    if ($S3Storage -eq "2") {
-        return "yandex"
+    $normalized = [string]$S3Storage
+    if ([string]::IsNullOrWhiteSpace($normalized)) {
+        return 'minio'
     }
 
-    return "minio"
+    switch ($normalized.Trim().ToLowerInvariant()) {
+        { $_ -in @('2', 'yandex') } { return 'yandex' }
+        default { return 'minio' }
+    }
 }
 
 function New-HlsUploadResult {
@@ -57,11 +62,24 @@ function Get-MediaStoragePlan {
         [string]$MediaType,
 
         [Parameter(Mandatory)]
-        [string]$S3Storage
+        [string]$S3Storage,
+
+        [string]$BucketName,
+
+        [string]$StorageAlias,
+
+        [int]$ExpireDays = 1,
+
+        [string]$ClientExecutablePath
     )
 
     $backend = Get-MediaStorageBackend -S3Storage $S3Storage
-    $expireDays = 1
+    if ([string]::IsNullOrWhiteSpace($BucketName)) {
+        $BucketName = if ([string]::IsNullOrWhiteSpace($env:HLS_BUCKET_NAME)) { 'example-media' } else { $env:HLS_BUCKET_NAME }
+    }
+    if ([string]::IsNullOrWhiteSpace($StorageAlias)) {
+        $StorageAlias = if ([string]::IsNullOrWhiteSpace($env:HLS_STORAGE_ALIAS)) { 'media' } else { $env:HLS_STORAGE_ALIAS }
+    }
     switch ($MediaType) {
         "movie" {
             $folderName = $NameMovie
@@ -75,7 +93,7 @@ function Get-MediaStoragePlan {
     }
 
     if ($MediaType -eq "music") {
-        $uploadPath = "spaceyard/music"
+        $uploadPath = "$StorageAlias/music"
     }
     else {
         $folderParent = Split-Path -Path $folderName -Parent
@@ -85,11 +103,11 @@ function Get-MediaStoragePlan {
         else {
             "series/$folderParent"
         }
-        $uploadPath = "spaceyard/$storageFolder"
+        $uploadPath = "$StorageAlias/$storageFolder"
     }
 
     $targetPath = if ($backend -eq "yandex") {
-        "s3://ak82-movies/$folderName"
+        "s3://$BucketName/$folderName"
     }
     else {
         $uploadPath
@@ -102,11 +120,12 @@ function Get-MediaStoragePlan {
         S3Storage = $S3Storage
         Backend = $backend
         ExpireDays = $expireDays
-        BucketName = "ak82-movies"
+        BucketName = $BucketName
         FolderName = $folderName
         UploadPath = $uploadPath
         TargetPath = $targetPath
-        ClientExecutablePath = $null
+        StorageAlias = $StorageAlias
+        ClientExecutablePath = $ClientExecutablePath
     }
 }
 
@@ -165,7 +184,7 @@ function Invoke-MediaUploadWorker {
                 -SourcePath $resolvedPlan.OutputPath `
                 -BucketName $resolvedPlan.BucketName `
                 -FolderName $resolvedPlan.FolderName `
-                -ExpireTimestamp (Get-TimestampFromCurrentDateAndDays $resolvedPlan.ExpireDays) `
+                -ExpireTimestamp (Get-FutureTimestamp $resolvedPlan.ExpireDays) `
                 -DryRun:$DryRun `
                 -Debug:$EnableDebugLogging
 

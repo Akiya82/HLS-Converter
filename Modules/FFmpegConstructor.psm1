@@ -1,5 +1,5 @@
 #Requires -Version 7
-Import-Module -Name "D:\Repositories\Apps\HLS-Converter\Modules\Path-Utilities.psm1"
+Import-Module (Join-Path $PSScriptRoot 'Path-Utilities.psm1')
 function RewriteVideoSubtitres {
     param (
         [string]$InputPath,
@@ -12,7 +12,7 @@ function RewriteVideoSubtitres {
     "-i", (Convert-PathForFFmpegExec $InputPath)
     )
 
-    $subsPathEscaped = $(Convert-PathForFFmpegSubtitres $externalSubtitlesPath)
+    $subsPathEscaped = $(Convert-PathForFFmpegSubtitle $externalSubtitlesPath)
     $filter = "`"subtitles='$subsPathEscaped'`""
     $ffmpegArgs += @("-vf", $filter)
     $ffmpegArgs += Add-QuotesInPath $OutputPath

@@ -1,0 +1,123 @@
+# HLS-Converter
+
+[🇺🇸 English](../../README.md)
+
+Набор инструментов на PowerShell 7 для конвертации медиафайлов в HLS и, при необходимости, загрузки результата в MinIO или Yandex Object Storage.
+
+## Статус
+
+Репозиторий структурирован под локальные workflow на Windows + PowerShell 7. Публичные entrypoint-скрипты:
+
+- `Convert.HardSub.ps1` только для конвертации
+- `Convert.Single.ps1` для конвертации + синхронной загрузки
+- `Convert.Queue.ps1` для пакетной обработки + фоновых загрузок по очереди
+
+## Требования
+
+- Windows
+- PowerShell 7 (`pwsh`)
+- `ffmpeg`
+- `ffprobe`
+- `mc.exe` для workflow с MinIO
+- `yc` CLI для workflow с Yandex Object Storage
+- Pester для тестов
+- PSScriptAnalyzer для lint-проверок
+
+## Быстрый старт
+
+Конвертация одного файла без загрузки:
+
+```powershell
+pwsh ./Convert.HardSub.ps1 `
+  -NameMovie demo-show `
+  -SourcePath 'D:\media\episode01.mkv' `
+  -OutputPath 'D:\out\episode01' `
+  -S3Storage minio `
+  -MediaType series `
+  -BucketName example-media `
+  -StorageAlias media `
+  -DryRun `
+  -NonInteractive
+```
+
+Конвертация и загрузка одного файла:
+
+```powershell
+pwsh ./Convert.Single.ps1 `
+  -NameMovie demo-show `
+  -SourcePath 'D:\media\episode01.mkv' `
+  -OutputPath 'D:\out\episode01' `
+  -S3Storage minio `
+  -MediaType series `
+  -BucketName example-media `
+  -StorageAlias media `
+  -NonInteractive
+```
+
+Обработка очереди:
+
+```powershell
+pwsh ./Convert.Queue.ps1 `
+  -FirstVideoPath 'D:\media\episode01.mkv' `
+  -OutputPath 'D:\out\episode01' `
+  -NameMovie demo-show `
+  -S3Storage minio `
+  -MediaType series `
+  -BucketName example-media `
+  -StorageAlias media
+```
+
+## Конфигурация
+
+Публичные скрипты явно принимают параметры, связанные с хранилищем:
+
+- `-S3Storage`: `minio`, `yandex`, `1` или `2`
+- `-BucketName`: имя bucket в object storage, используется для целей Yandex
+- `-StorageAlias`: alias/prefix для MinIO, используется в целях `mc.exe`
+- `-ExpireDays`: окно expiration metadata, используемое storage-helper'ами
+- `-MinioClientExecutablePath`: явный путь до `mc.exe`
+
+Необязательные переменные окружения:
+
+- `HLS_BUCKET_NAME`
+- `HLS_STORAGE_ALIAS`
+- `HLS_MINIO_CLIENT_PATH`
+
+## Архитектура
+
+- `Modules/Hls-Converter.psm1` содержит публичные orchestration-workflow и общую логику prompt'ов.
+- `Modules/Media-Storage.psm1` содержит построение storage-плана и выполнение загрузки.
+- `Modules/Upload-Queue.psm1` управляет фоновыми job'ами загрузки.
+- `Modules/Minio-Utilities.psm1`, `Modules/YandexS3.psm1` и `Modules/Path-Utilities.psm1` содержат provider- и path-helper'ы.
+
+Entry point-скрипты намеренно оставлены тонкими обёртками над функциями модулей.
+
+## Тестирование
+
+Запуск Pester из корня репозитория:
+
+```powershell
+Invoke-Pester -Path .\Tests
+```
+
+В Pester suite также входит проверка `PSScriptAnalyzer` для `Convert.*.ps1` и `Modules/*.psm1`.
+Перед локальным запуском установите оба тестовых модуля:
+
+```powershell
+Install-Module Pester -Scope CurrentUser
+Install-Module PSScriptAnalyzer -Scope CurrentUser
+```
+
+Текущее автоматизированное покрытие в основном проверяет:
+
+- относительную загрузку модулей
+- построение storage-плана
+- вызов MinIO-процессов
+- поведение очереди загрузки
+- общий single-item orchestration
+
+## Заметки
+
+- Non-interactive mode является основным путём для автоматизации.
+- Интерактивные prompt'ы всё ещё поддерживаются для локального/ручного использования.
+- Dry-run mode полезен для проверки ffmpeg- и upload-команд до реального выполнения.

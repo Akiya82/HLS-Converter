@@ -1,5 +1,5 @@
 ﻿#Requires -Version 7
-function Get-TimestampFromCurrentDateAndDays {
+function Get-FutureTimestamp {
     param(
     [Parameter(Mandatory=$true)]
     [int]$Days

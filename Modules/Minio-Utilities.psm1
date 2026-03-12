@@ -1,6 +1,11 @@
 #Requires -Version 7
 
-$script:DefaultMinioClientPath = "C:\Users\misha\AppData\Local\Minio\bin\mc.exe"
+Import-Module (Join-Path $PSScriptRoot 'Path-Utilities.psm1')
+
+$script:DefaultMinioClientPath = $env:HLS_MINIO_CLIENT_PATH
+if ([string]::IsNullOrWhiteSpace($script:DefaultMinioClientPath)) {
+    $script:DefaultMinioClientPath = "mc.exe"
+}
 
 function Format-ProcessCommandLine {
     param(
@@ -32,18 +37,28 @@ function Format-ProcessCommandLine {
 
 function Resolve-MinioClientPath {
     [CmdletBinding()]
-    param()
+    param(
+        [string]$ClientExecutablePath
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($ClientExecutablePath)) {
+        return $ClientExecutablePath
+    }
 
     $command = Get-Command -Name "mc.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($command -and -not [string]::IsNullOrWhiteSpace($command.Source)) {
         return $command.Source
     }
 
+    if ($script:DefaultMinioClientPath -eq 'mc.exe') {
+        return $script:DefaultMinioClientPath
+    }
+
     if (Test-Path -LiteralPath $script:DefaultMinioClientPath) {
         return $script:DefaultMinioClientPath
     }
 
-    throw "MinIO client 'mc.exe' не найден ни в PATH, ни по пути '$script:DefaultMinioClientPath'."
+    throw "MinIO client 'mc.exe' was not found in PATH and no valid fallback path was configured."
 }
 
 function Invoke-ProcessWithResult {
@@ -116,7 +131,7 @@ function Test-HlsPlaylist {
     
      $formattedPath = Format-FilePath $hlsPlaylistPath
     
-    if (-not (Test-FileExists $formattedPath)) {
+    if (-not (Test-HlsPath $formattedPath)) {
         Write-Host "Файл плейлиста не найден: $formattedPath" -ForegroundColor Red
         return $false
     }
@@ -158,16 +173,31 @@ function Test-HlsPlaylist {
     }
 }
 
-function Set-ExpireDays {
+function Set-ExpiryPolicy {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$StorageAlias,
+
+        [Parameter(Mandatory)]
+        [string]$NameMovie,
+
+        [Parameter(Mandatory)]
+        [string]$OutputPath,
+
+        [string]$ClientExecutablePath
+    )
+
+    $resolvedClientExecutablePath = Resolve-MinioClientPath -ClientExecutablePath $ClientExecutablePath
     $confirm = Read-Host "Удалить медиа через 1 день? (Y/N)"
     if ($confirm -eq "Y" -or $confirm -eq "y") {
-        & "C:\Users\misha\AppData\Local\Minio\bin\mc.exe" ilm rule add "spaceyard/movie/$NameMovie/$(Split-Path $OutputPath -Leaf)" --expire-days "1"
+        & $resolvedClientExecutablePath ilm rule add "$StorageAlias/movie/$NameMovie/$(Split-Path $OutputPath -Leaf)" --expire-days "1"
     }
     else {
         $confirm = Read-Host "Задать удаление медиа через определённое кол-во дней? (Y/N)"
         if ($confirm -eq "Y" -or $confirm -eq "y") {
             $expireDays = Read-Host "Укажите число дней через которое необходимо удалить медиа"
-            & "C:\Users\misha\AppData\Local\Minio\bin\mc.exe" ilm rule add "spaceyard/movie/$NameMovie/$(Split-Path $OutputPath -Leaf)" --expire-days "$expireDays"
+            & $resolvedClientExecutablePath ilm rule add "$StorageAlias/movie/$NameMovie/$(Split-Path $OutputPath -Leaf)" --expire-days "$expireDays"
         }
         else {
             Write-Host "Медиа будет удалён через 3 дня, как значение по умолчанию."
@@ -192,7 +222,7 @@ function SyncBucketFiles {
         Resolve-MinioClientPath
     }
     else {
-        $ClientExecutablePath
+        Resolve-MinioClientPath -ClientExecutablePath $ClientExecutablePath
     }
 
     $mcArgs = @(
@@ -221,7 +251,7 @@ function SyncBucketFiles {
     return $processResult
 }
 
-function Set-SubtitlesInfo {
+function Set-SubtitleInfo {
     param([string]$hlsPlaylistPath)
     $content = Get-Content $hlsPlaylistPath
 
@@ -242,4 +272,4 @@ function Set-SubtitlesInfo {
     Add-Content -Path $hlsPlaylistPath -Value '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Russian",LANGUAGE="ru",AUTOSELECT=YES,DEFAULT=YES,URI="stream_vtt.m3u8"'
 }
 
-Export-ModuleMember -Function Resolve-MinioClientPath, SyncBucketFiles, Test-HlsPlaylist, Set-ExpireDays, Set-SubtitlesInfo
+Export-ModuleMember -Function Resolve-MinioClientPath, SyncBucketFiles, Test-HlsPlaylist, Set-ExpiryPolicy, Set-SubtitleInfo

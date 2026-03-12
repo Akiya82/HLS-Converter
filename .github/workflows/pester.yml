@@ -1,0 +1,27 @@
+name: Pester
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install test modules
+        shell: pwsh
+        run: |
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module Pester -Force -SkipPublisherCheck
+          Install-Module PSScriptAnalyzer -Force -SkipPublisherCheck
+
+      - name: Run tests
+        shell: pwsh
+        run: Invoke-Pester -Path .\Tests -CI

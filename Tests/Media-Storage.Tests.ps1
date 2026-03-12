@@ -1,4 +1,4 @@
-$modulePath = "D:\Repositories\Apps\HLS-Converter\Modules\Media-Storage.psm1"
+$modulePath = Join-Path $PSScriptRoot '..\Modules\Media-Storage.psm1'
 Remove-Module Media-Storage -ErrorAction SilentlyContinue
 Import-Module $modulePath -Force
 
@@ -8,12 +8,12 @@ Describe "Media-Storage" {
             It "resolves a minio plan with client path and target path" {
                 Mock Resolve-MinioClientPath { "C:\Tools\mc.exe" }
 
-                $storagePlan = Get-MediaStoragePlan -NameMovie "demo" -OutputPath "D:\out\01" -MediaType "series" -S3Storage "1"
+                $storagePlan = Get-MediaStoragePlan -NameMovie "demo" -OutputPath "D:\out\01" -MediaType "series" -S3Storage "1" -BucketName "demo-bucket" -StorageAlias "media"
                 $resolvedPlan = Resolve-MediaStoragePlan -StoragePlan $storagePlan
 
                 $resolvedPlan.Backend | Should Be "minio"
                 $resolvedPlan.ClientExecutablePath | Should Be "C:\Tools\mc.exe"
-                $resolvedPlan.TargetPath | Should Be "spaceyard/series/demo"
+                $resolvedPlan.TargetPath | Should Be "media/series/demo"
             }
         }
 
@@ -23,7 +23,7 @@ Describe "Media-Storage" {
                     [pscustomobject]@{
                         Success = $true
                         ExitCode = 0
-                        CommandLine = '"C:\Tools\mc.exe" cp --recursive D:\out spaceyard/series/demo'
+                        CommandLine = '"C:\Tools\mc.exe" cp --recursive D:\out media/series/demo'
                         StartedAt = Get-Date
                         FinishedAt = Get-Date
                         ErrorMessage = $null
@@ -32,8 +32,8 @@ Describe "Media-Storage" {
 
                 $storagePlan = [pscustomobject]@{
                     OutputPath = "D:\out"
-                    UploadPath = "spaceyard/series/demo"
-                    TargetPath = "spaceyard/series/demo"
+                    UploadPath = "media/series/demo"
+                    TargetPath = "media/series/demo"
                     Backend = "minio"
                     S3Storage = "1"
                     ClientExecutablePath = "C:\Tools\mc.exe"
@@ -44,7 +44,7 @@ Describe "Media-Storage" {
                 ($result.PSTypeNames -contains "HlsUploadResult") | Should Be $true
                 $result.Success | Should Be $true
                 $result.Backend | Should Be "minio"
-                $result.TargetPath | Should Be "spaceyard/series/demo"
+                $result.TargetPath | Should Be "media/series/demo"
                 Assert-MockCalled SyncBucketFiles -Exactly 1 -ParameterFilter {
                     $ClientExecutablePath -eq "C:\Tools\mc.exe"
                 }
@@ -55,7 +55,7 @@ Describe "Media-Storage" {
                     [pscustomobject]@{
                         Success = $false
                         ExitCode = 12
-                        CommandLine = '"C:\Tools\mc.exe" cp --recursive D:\out spaceyard/series/demo'
+                        CommandLine = '"C:\Tools\mc.exe" cp --recursive D:\out media/series/demo'
                         StartedAt = Get-Date
                         FinishedAt = Get-Date
                         ErrorMessage = "mc upload завершился с ошибкой."
@@ -64,8 +64,8 @@ Describe "Media-Storage" {
 
                 $storagePlan = [pscustomobject]@{
                     OutputPath = "D:\out"
-                    UploadPath = "spaceyard/series/demo"
-                    TargetPath = "spaceyard/series/demo"
+                    UploadPath = "media/series/demo"
+                    TargetPath = "media/series/demo"
                     Backend = "minio"
                     S3Storage = "1"
                     ClientExecutablePath = "C:\Tools\mc.exe"
@@ -83,7 +83,7 @@ Describe "Media-Storage" {
                     [pscustomobject]@{
                         Success = $true
                         ExitCode = 0
-                        CommandLine = '"C:\Tools\mc.exe" cp --recursive D:\out spaceyard/series/demo'
+                        CommandLine = '"C:\Tools\mc.exe" cp --recursive D:\out media/series/demo'
                         StartedAt = Get-Date
                         FinishedAt = Get-Date
                         ErrorMessage = $null
@@ -92,8 +92,8 @@ Describe "Media-Storage" {
 
                 $storagePlan = [pscustomobject]@{
                     OutputPath = "D:\out"
-                    UploadPath = "spaceyard/series/demo"
-                    TargetPath = "spaceyard/series/demo"
+                    UploadPath = "media/series/demo"
+                    TargetPath = "media/series/demo"
                     Backend = "minio"
                     S3Storage = "1"
                     ClientExecutablePath = "C:\Tools\mc.exe"

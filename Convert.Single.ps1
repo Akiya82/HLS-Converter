@@ -13,72 +13,23 @@ param(
     [string]$ExternalAudioPath,
     [Nullable[int]]$InternalAudioIndex,
     [Nullable[bool]]$UseHardsub,
-    [ValidateSet("external", "internal")]
+    [ValidateSet('external', 'internal')]
     [string]$SubtitleSource,
     [string]$ExternalSubtitlesPath,
     [Nullable[int]]$InternalSubtitlesIndex,
     [switch]$AutoConfirm,
-    [switch]$NonInteractive
+    [switch]$NonInteractive,
+    [string]$BucketName,
+    [string]$StorageAlias,
+    [int]$ExpireDays = 1,
+    [string]$MinioClientExecutablePath
 )
 
-Import-Module "D:\Repositories\Apps\HLS-Converter\Modules\Media-Storage.psm1"
+Import-Module (Join-Path $PSScriptRoot 'Modules\Hls-Converter.psm1')
 
-$convertParams = @{
-    Debug = $Debug
-    DryRun = $DryRun
-    NameMovie = $NameMovie
-    SourcePath = $SourcePath
-    OutputPath = $OutputPath
-    S3Storage = $S3Storage
-    MediaType = $MediaType
-    ReEncode = $ReEncode
-    IncreaseVol = $IncreaseVol
-    UseExternalAudio = $UseExternalAudio
-    InternalAudioIndex = $InternalAudioIndex
-    UseHardsub = $UseHardsub
-    InternalSubtitlesIndex = $InternalSubtitlesIndex
-    AutoConfirm = $AutoConfirm
-    NonInteractive = $NonInteractive
+$invokeParams = @{}
+foreach ($key in $PSBoundParameters.Keys) {
+    $invokeParams[$key] = $PSBoundParameters[$key]
 }
 
-if (-not [string]::IsNullOrWhiteSpace($ExternalAudioPath)) {
-    $convertParams.ExternalAudioPath = $ExternalAudioPath
-}
-
-if (-not [string]::IsNullOrWhiteSpace($SubtitleSource)) {
-    $convertParams.SubtitleSource = $SubtitleSource
-}
-
-if (-not [string]::IsNullOrWhiteSpace($ExternalSubtitlesPath)) {
-    $convertParams.ExternalSubtitlesPath = $ExternalSubtitlesPath
-}
-
-$conversionOutput = & "$PSScriptRoot\Convert.HardSub.ps1" @convertParams
-foreach ($entry in $conversionOutput) {
-    if ($entry -is [psobject] -and $entry.PSTypeNames -contains "HlsConvertResult") {
-        continue
-    }
-    Write-Output $entry
-}
-
-$conversionResult = $conversionOutput | Where-Object {
-    $_ -is [psobject] -and $_.PSTypeNames -contains "HlsConvertResult"
-} | Select-Object -Last 1
-if (-not $conversionResult -or -not $conversionResult.Success) {
-    throw "Конвертация не вернула успешный результат."
-}
-
-Write-Host "Запуск синхронной загрузки в S3..." -ForegroundColor Green
-$uploadResult = Invoke-MediaStorageUpload `
-    -StoragePlan $conversionResult.StoragePlan `
-    -Episode ([System.IO.Path]::GetFileName($conversionResult.SourcePath)) `
-    -SourcePath $conversionResult.SourcePath `
-    -DryRun:$DryRun `
-    -EnableDebugLogging:$Debug
-
-if ($uploadResult.CommandLine) {
-    Write-Host "Команда upload: $($uploadResult.CommandLine)" -ForegroundColor Yellow
-}
-
-Write-Host "`nОбработка завершена успешно!"
-$conversionResult
+Invoke-HlsSingleWorkflow @invokeParams

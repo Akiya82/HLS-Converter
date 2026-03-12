@@ -1,4 +1,4 @@
-$modulePath = "D:\Repositories\Apps\HLS-Converter\Modules\Minio-Utilities.psm1"
+$modulePath = Join-Path $PSScriptRoot '..\Modules\Minio-Utilities.psm1'
 Remove-Module Minio-Utilities -ErrorAction SilentlyContinue
 Import-Module $modulePath -Force
 
@@ -15,16 +15,13 @@ Describe "Minio-Utilities" {
                 Assert-MockCalled Get-Command -Exactly 1
             }
 
-            It "falls back to default path when Get-Command does not resolve mc.exe" {
+            It "falls back to configured executable name when Get-Command does not resolve mc.exe" {
                 Mock Get-Command { $null }
-                Mock Test-Path {
-                    param($LiteralPath)
-                    $LiteralPath -eq "C:\Users\misha\AppData\Local\Minio\bin\mc.exe"
-                }
+                Mock Test-Path { $false }
 
                 $result = Resolve-MinioClientPath
 
-                $result | Should Be "C:\Users\misha\AppData\Local\Minio\bin\mc.exe"
+                $result | Should Be "mc.exe"
             }
 
         }
@@ -35,7 +32,7 @@ Describe "Minio-Utilities" {
                 Mock Get-Content { @() }
                 Mock Remove-Item { }
 
-                $result = SyncBucketFiles -LocalPath "D:\out" -UploadPath "spaceyard/series/demo" -ClientExecutablePath "C:\Tools\mc.exe"
+                $result = SyncBucketFiles -LocalPath "D:\out" -UploadPath "media/series/demo" -ClientExecutablePath "C:\Tools\mc.exe"
 
                 $result.Success | Should Be $true
                 $result.ExitCode | Should Be 0
@@ -52,7 +49,7 @@ Describe "Minio-Utilities" {
                 Mock Get-Content { "boom" }
                 Mock Remove-Item { }
 
-                $result = SyncBucketFiles -LocalPath "D:\out" -UploadPath "spaceyard/series/demo" -ClientExecutablePath "C:\Tools\mc.exe"
+                $result = SyncBucketFiles -LocalPath "D:\out" -UploadPath "media/series/demo" -ClientExecutablePath "C:\Tools\mc.exe"
 
                 $result.Success | Should Be $false
                 $result.ExitCode | Should Be 5

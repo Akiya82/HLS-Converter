@@ -1,0 +1,97 @@
+# Architecture Map
+
+## Entry Points
+
+- `Convert.HardSub.ps1` is a thin wrapper that forwards bound parameters to `Invoke-HlsConversion`.
+- `Convert.Single.ps1` is a thin wrapper that forwards bound parameters to `Invoke-HlsSingleWorkflow`.
+- `Convert.Queue.ps1` is a thin wrapper that forwards bound parameters to `Invoke-HlsQueueWorkflow`.
+
+The wrappers should stay thin. Reusable behavior belongs in modules.
+
+## Module Ownership
+
+- `Modules/Hls-Converter.psm1`
+  Owns the top-level orchestration workflows, prompt/input handling, queue discovery, media matching, audio/subtitle selection, output path building, and ffmpeg/HLS conversion decisions.
+- `Modules/Media-Storage.psm1`
+  Owns storage backend normalization, upload plan construction, plan resolution, and the standardized upload result shape used by synchronous and background uploads.
+- `Modules/Upload-Queue.psm1`
+  Owns background upload job creation, job result collection, queue draining, and upload slot limiting.
+- `Modules/Minio-Utilities.psm1`
+  Owns MinIO client resolution, external process execution, MinIO copy commands, and some legacy playlist or metadata helpers.
+- `Modules/YandexS3.psm1`
+  Owns Yandex Object Storage upload execution and expiration timestamp generation.
+- `Modules/Path-Utilities.psm1`
+  Owns path cleanup, quoting, escaping, and ffmpeg-specific path normalization helpers.
+- `Modules/FFmpegConstructor.psm1`
+  Owns a focused subtitle-burn helper. It is narrower than `Hls-Converter` and should stay specialized if retained.
+
+## Dependency Directions
+
+- `Convert.*.ps1` -> `Modules/Hls-Converter.psm1`
+- `Modules/Hls-Converter.psm1` -> `Modules/Path-Utilities.psm1`
+- `Modules/Hls-Converter.psm1` -> `Modules/Media-Storage.psm1`
+- `Modules/Hls-Converter.psm1` -> `Modules/Upload-Queue.psm1`
+- `Modules/Upload-Queue.psm1` -> `Modules/Media-Storage.psm1`
+- `Modules/Media-Storage.psm1` -> `Modules/Minio-Utilities.psm1`
+- `Modules/Media-Storage.psm1` -> `Modules/YandexS3.psm1`
+- `Modules/Minio-Utilities.psm1` -> `Modules/Path-Utilities.psm1`
+- `Modules/FFmpegConstructor.psm1` -> `Modules/Path-Utilities.psm1`
+
+Keep dependencies flowing inward from entrypoints to helpers. Avoid moving orchestration logic into wrappers.
+
+## Main Workflows
+
+### Conversion Only
+
+`Convert.HardSub.ps1` calls `Invoke-HlsConversion`, which:
+
+- normalizes prompt and parameter input
+- resolves storage and media settings early
+- determines audio, subtitle, and encoding behavior
+- builds output paths and ffmpeg command shape
+- returns machine-consumable output plus a final `HlsConvertResult`
+
+### Conversion Plus Synchronous Upload
+
+`Convert.Single.ps1` calls `Invoke-HlsSingleWorkflow`, which:
+
+- delegates conversion to `Invoke-HlsConversion`
+- extracts the final `HlsConvertResult`
+- calls `Invoke-MediaStorageUpload` for the resolved storage plan
+- returns the conversion result after a successful upload
+
+### Queue Conversion Plus Background Upload
+
+`Convert.Queue.ps1` calls `Invoke-HlsQueueWorkflow`, which:
+
+- discovers queue candidates from the first media file
+- derives per-episode output paths and optional external media matches
+- runs `Invoke-HlsConversion` item by item
+- schedules background uploads through `Start-UploadJob`
+- drains upload jobs through `Receive-CompletedUploadJob` and `Wait-ForUploadSlot`
+- fails the workflow if conversion fails or any background upload finishes unsuccessfully
+
+## Storage Boundaries
+
+- Storage backend selection is normalized in `Get-MediaStorageBackend`.
+- `Get-MediaStoragePlan` produces the storage-specific folder and target information used later by uploads.
+- `Resolve-MediaStoragePlan` fills missing derived properties before upload execution.
+- MinIO uploads use `SyncBucketFiles`.
+- Yandex uploads use `UploadYandexS3Parallel`.
+
+If a change affects bucket naming, alias resolution, target path shape, or upload result fields, inspect `Modules/Media-Storage.psm1` first and then the provider module.
+
+## Test Map
+
+- `Tests/Hls-Converter.Tests.ps1`
+  Covers module import, import-time naming warnings, selected internal helper contracts through `InModuleScope`, and the shared single-item conversion/upload orchestration path.
+- `Tests/ScriptAnalyzer.Tests.ps1`
+  Covers repository lint enforcement for `Convert.*.ps1` and `Modules/*.psm1` through the shared Pester test entrypoint.
+- `Tests/Media-Storage.Tests.ps1`
+  Covers storage plan resolution and standardized upload worker behavior for MinIO paths.
+- `Tests/Minio-Utilities.Tests.ps1`
+  Covers MinIO client path resolution and MinIO process result handling.
+- `Tests/Upload-Queue.Tests.ps1`
+  Covers job creation, completed job collection, and queue slot waiting behavior.
+
+Coverage is strongest around orchestration, storage planning, MinIO process invocation, upload queue behavior, and production PowerShell linting. It is weaker around full ffmpeg conversion details, Yandex upload behavior, and legacy helpers.

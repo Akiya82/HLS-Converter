@@ -1,6 +1,6 @@
 #Requires -Version 7
 
-Import-Module "D:\Repositories\Apps\HLS-Converter\Modules\Media-Storage.psm1"
+Import-Module (Join-Path $PSScriptRoot 'Media-Storage.psm1')
 
 function Receive-UploadJobResult {
     [CmdletBinding()]
@@ -55,7 +55,7 @@ function Receive-UploadJobResult {
     return $result
 }
 
-function Collect-CompletedUploadJobs {
+function Receive-CompletedUploadJob {
     [CmdletBinding()]
     param(
         [AllowEmptyCollection()]
@@ -90,7 +90,7 @@ function Wait-ForUploadSlot {
     )
 
     $collectedResults = [System.Collections.Generic.List[object]]::new()
-    foreach ($result in (Collect-CompletedUploadJobs -UploadJobs $UploadJobs -UploadResults $UploadResults)) {
+    foreach ($result in (Receive-CompletedUploadJob -UploadJobs $UploadJobs -UploadResults $UploadResults)) {
         [void]$collectedResults.Add($result)
     }
 
@@ -101,7 +101,7 @@ function Wait-ForUploadSlot {
     $activeJobs = @($UploadJobs | Where-Object { $_.Job.State -in @("NotStarted", "Running") })
     while ($activeJobs.Count -ge $MaxParallelUploads) {
         Wait-Job -Job $activeJobs[0].Job | Out-Null
-        foreach ($result in (Collect-CompletedUploadJobs -UploadJobs $UploadJobs -UploadResults $UploadResults)) {
+        foreach ($result in (Receive-CompletedUploadJob -UploadJobs $UploadJobs -UploadResults $UploadResults)) {
             [void]$collectedResults.Add($result)
         }
         $activeJobs = @($UploadJobs | Where-Object { $_.Job.State -in @("NotStarted", "Running") })
@@ -111,6 +111,7 @@ function Wait-ForUploadSlot {
 }
 
 function Start-UploadJob {
+    [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
         [psobject]$ConversionResult,
@@ -119,7 +120,9 @@ function Start-UploadJob {
         [string]$EpisodeLabel,
 
         [switch]$DryRun,
-        [switch]$EnableDebugLogging
+        [switch]$EnableDebugLogging,
+
+        [string]$MediaStorageModulePath = (Join-Path $PSScriptRoot 'Media-Storage.psm1')
     )
 
     if (-not $ConversionResult.StoragePlan) {
@@ -133,32 +136,29 @@ function Start-UploadJob {
     }
 
     $resolvedStoragePlan = Resolve-MediaStoragePlan -StoragePlan $ConversionResult.StoragePlan
-    $job = Start-ThreadJob -Name "s3-upload-$([guid]::NewGuid().ToString('N'))" -ArgumentList @(
-        $resolvedStoragePlan,
-        [bool]$DryRun,
-        [bool]$EnableDebugLogging,
-        $EpisodeLabel,
-        $ConversionResult.SourcePath
-    ) -ScriptBlock {
-        param(
-            $StoragePlan,
-            [bool]$DryRunValue,
-            [bool]$EnableDebugLoggingValue,
-            [string]$EpisodeValue,
-            [string]$SourcePathValue
-        )
-
-        Import-Module "D:\Repositories\Apps\HLS-Converter\Modules\Media-Storage.psm1"
+    $sourcePath = [string]$ConversionResult.SourcePath
+    $dryRunEnabled = [bool]$DryRun
+    $debugLoggingEnabled = [bool]$EnableDebugLogging
+    $mediaStorageImportPath = $MediaStorageModulePath
+    $resolvedBackend = [string]$resolvedStoragePlan.Backend
+    $resolvedTargetPath = [string]$resolvedStoragePlan.TargetPath
+    $job = Start-ThreadJob -Name "s3-upload-$([guid]::NewGuid().ToString('N'))" -ScriptBlock {
+        Import-Module $using:mediaStorageImportPath
 
         try {
-            Invoke-MediaUploadWorker -StoragePlan $StoragePlan -Episode $EpisodeValue -SourcePath $SourcePathValue -DryRun:$DryRunValue -EnableDebugLogging:$EnableDebugLoggingValue
+            Invoke-MediaUploadWorker `
+                -StoragePlan $using:resolvedStoragePlan `
+                -Episode $using:EpisodeLabel `
+                -SourcePath $using:sourcePath `
+                -DryRun:$using:dryRunEnabled `
+                -EnableDebugLogging:$using:debugLoggingEnabled
         }
         catch {
             New-HlsUploadResult `
-                -Episode $EpisodeValue `
-                -Backend $StoragePlan.Backend `
-                -SourcePath $SourcePathValue `
-                -TargetPath $StoragePlan.TargetPath `
+                -Episode $using:EpisodeLabel `
+                -Backend $using:resolvedBackend `
+                -SourcePath $using:sourcePath `
+                -TargetPath $using:resolvedTargetPath `
                 -Success $false `
                 -ExitCode 1 `
                 -ErrorMessage $_.Exception.Message `
@@ -170,10 +170,10 @@ function Start-UploadJob {
     return [pscustomobject]@{
         Job = $job
         Episode = $EpisodeLabel
-        SourcePath = $ConversionResult.SourcePath
-        Backend = $resolvedStoragePlan.Backend
-        TargetPath = $resolvedStoragePlan.TargetPath
+        SourcePath = $sourcePath
+        Backend = $resolvedBackend
+        TargetPath = $resolvedTargetPath
     }
 }
 
-Export-ModuleMember -Function Receive-UploadJobResult, Collect-CompletedUploadJobs, Wait-ForUploadSlot, Start-UploadJob
+Export-ModuleMember -Function Receive-UploadJobResult, Receive-CompletedUploadJob, Wait-ForUploadSlot, Start-UploadJob

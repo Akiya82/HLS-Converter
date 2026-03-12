@@ -1,8 +1,16 @@
-$modulePath = "D:\Repositories\Apps\HLS-Converter\Modules\Upload-Queue.psm1"
+$modulePath = Join-Path $PSScriptRoot '..\Modules\Upload-Queue.psm1'
 Remove-Module Upload-Queue -ErrorAction SilentlyContinue
 Import-Module $modulePath -Force
 
 Describe "Upload-Queue" {
+    It "imports without unapproved verb warnings" {
+        Remove-Module Upload-Queue -ErrorAction SilentlyContinue
+        $importOutput = Import-Module $modulePath -Force -Verbose 4>&1 | Out-String
+
+        $importOutput | Should Not Match "does not include an approved verb"
+        $importOutput | Should Not Match "unapproved verbs"
+    }
+
     InModuleScope Upload-Queue {
         Context "Start-UploadJob" {
             It "creates a background job record for the first upload item" {
@@ -12,8 +20,8 @@ Describe "Upload-Queue" {
                     StoragePlan = [pscustomobject]@{
                         Backend = "minio"
                         OutputPath = "D:\out"
-                        UploadPath = "spaceyard/series/demo"
-                        TargetPath = "spaceyard/series/demo"
+                        UploadPath = "media/series/demo"
+                        TargetPath = "media/series/demo"
                         S3Storage = "1"
                         ClientExecutablePath = "C:\Tools\mc.exe"
                     }
@@ -25,12 +33,12 @@ Describe "Upload-Queue" {
 
                 $jobInfo.Job.Id | Should Be 42
                 $jobInfo.Backend | Should Be "minio"
-                $jobInfo.TargetPath | Should Be "spaceyard/series/demo"
+                $jobInfo.TargetPath | Should Be "media/series/demo"
                 Assert-MockCalled Start-ThreadJob -Exactly 1
             }
         }
 
-        Context "Collect-CompletedUploadJobs" {
+        Context "Receive-CompletedUploadJob" {
             It "removes completed jobs and appends results to the results list" {
                 Mock Receive-Job {
                     [pscustomobject]@{
@@ -38,7 +46,7 @@ Describe "Upload-Queue" {
                         Episode = "01.mkv"
                         Backend = "minio"
                         SourcePath = "D:\input\01.mkv"
-                        TargetPath = "spaceyard/series/demo"
+                        TargetPath = "media/series/demo"
                         Success = $true
                         ExitCode = 0
                         ErrorMessage = $null
@@ -55,10 +63,10 @@ Describe "Upload-Queue" {
                     Episode = "01.mkv"
                     SourcePath = "D:\input\01.mkv"
                     Backend = "minio"
-                    TargetPath = "spaceyard/series/demo"
+                    TargetPath = "media/series/demo"
                 })
 
-                $collectedResults = Collect-CompletedUploadJobs -UploadJobs $uploadJobs -UploadResults $uploadResults
+                $collectedResults = Receive-CompletedUploadJob -UploadJobs $uploadJobs -UploadResults $uploadResults
 
                 $collectedResults.Count | Should Be 1
                 $uploadResults.Count | Should Be 1
@@ -74,7 +82,7 @@ Describe "Upload-Queue" {
                         Episode = "01.mkv"
                         Backend = "minio"
                         SourcePath = "D:\input\01.mkv"
-                        TargetPath = "spaceyard/series/demo"
+                        TargetPath = "media/series/demo"
                         Success = $true
                         ExitCode = 0
                         ErrorMessage = $null
@@ -90,7 +98,7 @@ Describe "Upload-Queue" {
                     Episode = "01.mkv"
                     SourcePath = "D:\input\01.mkv"
                     Backend = "minio"
-                    TargetPath = "spaceyard/series/demo"
+                    TargetPath = "media/series/demo"
                 })
 
                 $results = Wait-ForUploadSlot -UploadJobs $uploadJobs -UploadResults $uploadResults -MaxParallelUploads 1
