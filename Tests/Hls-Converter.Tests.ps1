@@ -192,6 +192,7 @@ Describe "Hls-Converter" {
             Mock Read-HlsInput {
                 if ($Prompt -eq 'Enter subtitle index') { return '3' }
                 if ($Prompt -eq 'Enter audio index (Enter = auto)') { return '2' }
+                if ($Prompt -like 'Transcode AC3 audio to AAC?*') { return 'n' }
                 throw "Unexpected prompt: $Prompt"
             }
 
