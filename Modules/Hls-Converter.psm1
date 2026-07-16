@@ -705,10 +705,10 @@ function Get-VideoFrameRate {
 function Get-AbrVariantPlan {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][int]$SourceWidth,
         [Parameter(Mandatory)][int]$SourceHeight
     )
 
+    # Bufsize is 1.5x Maxrate per rung.
     $rungs = @(
         [pscustomobject]@{ Name = '2160'; Height = 2160; Maxrate = '16000k'; Bufsize = '24000k' }
         [pscustomobject]@{ Name = '1440'; Height = 1440; Maxrate = '9000k';  Bufsize = '13500k' }

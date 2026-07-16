@@ -84,31 +84,41 @@ Describe "Hls-Converter" {
 
         Context "Get-AbrVariantPlan" {
             It "returns original plus two lower rungs for 1080p" {
-                $plan = Get-AbrVariantPlan -SourceWidth 1920 -SourceHeight 1080
+                $plan = Get-AbrVariantPlan -SourceHeight 1080
                 @($plan).Count | Should -Be 3
                 $plan[0].IsOriginal | Should -BeTrue
                 $plan.Height | Should -Be @(1080, 720, 480)
             }
             It "returns 720/480/360 for 720p" {
-                $plan = Get-AbrVariantPlan -SourceWidth 1280 -SourceHeight 720
+                $plan = Get-AbrVariantPlan -SourceHeight 720
                 $plan.Height | Should -Be @(720, 480, 360)
             }
             It "returns only one lower rung for 480p" {
-                $plan = Get-AbrVariantPlan -SourceWidth 854 -SourceHeight 480
+                $plan = Get-AbrVariantPlan -SourceHeight 480
                 $plan.Height | Should -Be @(480, 360)
             }
             It "returns single-element plan for 360p (fallback signal)" {
-                $plan = Get-AbrVariantPlan -SourceWidth 640 -SourceHeight 360
+                $plan = Get-AbrVariantPlan -SourceHeight 360
                 @($plan).Count | Should -Be 1
                 $plan[0].IsOriginal | Should -BeTrue
             }
-            It "keeps native height for non-standard source and picks two strictly-lower rungs" {
-                $plan = Get-AbrVariantPlan -SourceWidth 1422 -SourceHeight 800
+            It "keeps native height and caps original bitrate for a non-standard source" {
+                $plan = Get-AbrVariantPlan -SourceHeight 800
                 $plan.Height | Should -Be @(800, 720, 480)
-            }
-            It "caps original bitrate by the nearest rung at or above its height" {
-                $plan = Get-AbrVariantPlan -SourceWidth 1422 -SourceHeight 800
                 $plan[0].Maxrate | Should -Be '5000k'
+            }
+            It "returns 2160/1440/1080 for 4K source" {
+                $plan = Get-AbrVariantPlan -SourceHeight 2160
+                $plan.Height | Should -Be @(2160, 1440, 1080)
+            }
+            It "returns 1440/1080/720 for 1440p source" {
+                $plan = Get-AbrVariantPlan -SourceHeight 1440
+                $plan.Height | Should -Be @(1440, 1080, 720)
+            }
+            It "clamps oversized source to the top rung cap" {
+                $plan = Get-AbrVariantPlan -SourceHeight 4320
+                $plan.Height | Should -Be @(4320, 2160, 1440)
+                $plan[0].Maxrate | Should -Be '16000k'
             }
         }
 

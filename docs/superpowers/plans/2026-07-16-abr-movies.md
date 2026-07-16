@@ -34,30 +34,30 @@
 ```powershell
 Context "Get-AbrVariantPlan" {
     It "returns original plus two lower rungs for 1080p" {
-        $plan = Get-AbrVariantPlan -SourceWidth 1920 -SourceHeight 1080
+        $plan = Get-AbrVariantPlan -SourceHeight 1080
         @($plan).Count | Should -Be 3
         $plan[0].IsOriginal | Should -BeTrue
         $plan.Height | Should -Be @(1080, 720, 480)
     }
     It "returns 720/480/360 for 720p" {
-        $plan = Get-AbrVariantPlan -SourceWidth 1280 -SourceHeight 720
+        $plan = Get-AbrVariantPlan -SourceHeight 720
         $plan.Height | Should -Be @(720, 480, 360)
     }
     It "returns only one lower rung for 480p" {
-        $plan = Get-AbrVariantPlan -SourceWidth 854 -SourceHeight 480
+        $plan = Get-AbrVariantPlan -SourceHeight 480
         $plan.Height | Should -Be @(480, 360)
     }
     It "returns single-element plan for 360p (fallback signal)" {
-        $plan = Get-AbrVariantPlan -SourceWidth 640 -SourceHeight 360
+        $plan = Get-AbrVariantPlan -SourceHeight 360
         @($plan).Count | Should -Be 1
         $plan[0].IsOriginal | Should -BeTrue
     }
     It "keeps native height for non-standard source and picks two strictly-lower rungs" {
-        $plan = Get-AbrVariantPlan -SourceWidth 1422 -SourceHeight 800
+        $plan = Get-AbrVariantPlan -SourceHeight 800
         $plan.Height | Should -Be @(800, 720, 480)
     }
     It "caps original bitrate by the nearest rung at or above its height" {
-        $plan = Get-AbrVariantPlan -SourceWidth 1422 -SourceHeight 800
+        $plan = Get-AbrVariantPlan -SourceHeight 800
         $plan[0].Maxrate | Should -Be '5000k'   # 1080 rung is nearest >= 800
     }
 }
@@ -76,7 +76,6 @@ Expected: FAIL — `The term 'Get-AbrVariantPlan' is not recognized`.
 function Get-AbrVariantPlan {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][int]$SourceWidth,
         [Parameter(Mandatory)][int]$SourceHeight
     )
 
@@ -181,7 +180,7 @@ git commit -m "feat: add Get-AbrVariantPlan resolution-ladder helper"
 ```powershell
     $variantPlan = $null
     if ($useAbr) {
-        $variantPlan = @(Get-AbrVariantPlan -SourceWidth ([int]$videoStream.width) -SourceHeight ([int]$videoStream.height))
+        $variantPlan = @(Get-AbrVariantPlan -SourceHeight ([int]$videoStream.height))
         if ($variantPlan.Count -lt 2) {
             Write-Warning "Source height $($videoStream.height)p has no lower ABR rungs. Producing single-resolution output."
             $useAbr = $false
