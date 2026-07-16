@@ -605,5 +605,41 @@ Describe "Hls-Converter" {
                 $SourcePath -eq $episodeTwo -and $ExternalAudioPath -eq $audioTwo -and $TranscodeAc3ToAac
             }
         }
+
+        Context "ABR movie ffmpeg arguments (DryRun)" {
+            BeforeEach {
+                Mock Get-MediaStoragePlan { [pscustomobject]@{ Backend = 'minio' } }
+                Mock Format-FilePath { param($Path) $Path }
+                Mock Test-HlsPath { $true }
+                Mock Get-HlsMediaInfo {
+                    [pscustomobject]@{ streams = @(
+                        [pscustomobject]@{ index = 0; codec_type = 'video'; codec_name = 'h264'; pix_fmt = 'yuv420p'; avg_frame_rate = '24/1'; r_frame_rate = '24/1'; width = 1920; height = 1080 },
+                        [pscustomobject]@{ index = 1; codec_type = 'audio'; codec_name = 'aac'; channel_layout = 'stereo'; channels = 2; bit_rate = '128000'; tags = [pscustomobject]@{ language = 'eng'; title = 'English' } }
+                    ) }
+                }
+            }
+
+            It "copies the original and scales two lower rungs via var_stream_map" {
+                $result = Invoke-HlsConversion -NameMovie 'film' -SourcePath 'D:\film.mkv' -OutputPath 'D:\out' `
+                    -S3Storage '1' -MediaType 'movie' -UseAbr $true -ReEncode $false -IncreaseVol $false -UseExternalAudio $false -UseHardsub $false `
+                    -DryRun -NonInteractive -AutoConfirm
+                $line = ($result.FfmpegArgs -join ' ')
+                $line | Should -Match '-var_stream_map'
+                $line | Should -Match 'split=2'
+                $line | Should -Match 'scale=-2:720'
+                $line | Should -Match 'scale=-2:480'
+                $line | Should -Match '-c:v:0 copy'
+                $line | Should -Match 'stream_%v\.m3u8'
+            }
+
+            It "re-encodes the original when re-encode is forced" {
+                $result = Invoke-HlsConversion -NameMovie 'film' -SourcePath 'D:\film.mkv' -OutputPath 'D:\out' `
+                    -S3Storage '1' -MediaType 'movie' -UseAbr $true -ReEncode $true -IncreaseVol $false -UseExternalAudio $false -UseHardsub $false `
+                    -DryRun -NonInteractive -AutoConfirm
+                $line = ($result.FfmpegArgs -join ' ')
+                $line | Should -Match 'split=3'
+                $line | Should -Not -Match '-c:v:0 copy'
+            }
+        }
     }
 }

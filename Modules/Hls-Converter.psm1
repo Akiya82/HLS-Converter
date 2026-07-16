@@ -905,9 +905,10 @@ function Invoke-HlsConversion {
 
     $s3Storage = Resolve-HlsChoice -Value $S3Storage -PromptState $promptState -Prompt 'Storage backend: 1 = MinIO, 2 = Yandex (default 1)' -Default '1' -NonInteractive:$NonInteractive
     $mediaType = Resolve-HlsMediaType -Value $MediaType -PromptState $promptState -Prompt 'Media type: 1 = series, 2 = movie, 3 = music (default 1)' -Default 'series' -NonInteractive:$NonInteractive
+    $useAbrRequested = $UseAbr
     $useAbr = $false
     if ($mediaType -eq 'movie') {
-        $useAbr = Resolve-HlsBoolean -Value $UseAbr -PromptState $promptState -Prompt 'Enable ABR (multiple resolutions)?' -Default $false -NonInteractive:$NonInteractive
+        $useAbr = Resolve-HlsBoolean -Value $useAbrRequested -PromptState $promptState -Prompt 'Enable ABR (multiple resolutions)?' -Default $false -NonInteractive:$NonInteractive
     }
 
     $storagePlan = Get-MediaStoragePlan `
@@ -969,6 +970,7 @@ function Invoke-HlsConversion {
 
     $useHardsub = Resolve-HlsBoolean -Value $UseHardsub -PromptState $promptState -Prompt 'Burn subtitles into the video?' -Default $false -NonInteractive:$NonInteractive
     $hardsubFilter = $null
+    $hardsubFilterRaw = $null
 
     if ($useHardsub) {
         $subtitleChoice = Resolve-HlsChoice -Value $SubtitleSource -PromptState $promptState -Prompt 'Subtitle source: 1 = external, 2 = internal (default 1)' -Default '1' -NonInteractive:$NonInteractive
@@ -1001,6 +1003,7 @@ function Invoke-HlsConversion {
                 }
                 $subsPathEscaped = Convert-PathForFFmpegSubtitle $sourcePath
                 $hardsubFilter = "`"subtitles='${subsPathEscaped}:si=$subtitleOrdinal'`""
+                $hardsubFilterRaw = "subtitles='${subsPathEscaped}:si=$subtitleOrdinal'"
             }
         }
         else {
@@ -1008,6 +1011,7 @@ function Invoke-HlsConversion {
             $externalSubtitlesPath = Format-FilePath $externalSubtitlesPath
             $subsPathEscaped = Convert-PathForFFmpegSubtitle $externalSubtitlesPath
             $hardsubFilter = "`"subtitles='$subsPathEscaped'`""
+            $hardsubFilterRaw = "subtitles='$subsPathEscaped'"
         }
     }
 
@@ -1091,43 +1095,127 @@ function Invoke-HlsConversion {
     $ffmpegArgs += @('-i', (Format-FfmpegArgumentPath $sourcePath))
     if ($Debug) { $ffmpegArgs += @('-loglevel', 'debug') }
     if ($useExternalAudio -and $externalAudioPath) { $ffmpegArgs += @('-i', (Format-FfmpegArgumentPath $externalAudioPath)) }
-    if ($useHardsub -and $hardsubFilter) { $ffmpegArgs += @('-vf', $hardsubFilter) }
+    if (-not $useAbr -and $useHardsub -and $hardsubFilter) { $ffmpegArgs += @('-vf', $hardsubFilter) }
 
-    if (-not $forceReencode) {
-        Write-Output 'Video is already AVC 8-bit and will be copied without re-encoding.'
-        $ffmpegArgs += @('-map', '0:v:0', '-c:v', 'copy')
+    if ($useAbr) {
+        # ABR: decode once, split/scale into variants, let ffmpeg write master.m3u8 via var_stream_map.
+        if ($useHardsub) {
+            $abrVideoCodec = 'libx264'; $abrPreset = 'medium'; $abrUseNvenc = $false
+        }
+        else {
+            $abrVideoCodec = 'h264_nvenc'; $abrPreset = 'p4'; $abrUseNvenc = $true
+        }
+
+        $copyOriginal = -not $forceReencode
+        $scaleFilters = @()
+        $splitLabels = @()
+        $videoMaps = @()
+        $videoCodecArgs = @()
+        $encIndex = 0   # split branch counter
+        $varIndex = 0   # final variant order (v:0, v:1, ...)
+
+        foreach ($variant in $variantPlan) {
+            if ($variant.IsOriginal -and $copyOriginal) {
+                $videoMaps += @('-map', '0:v:0')
+                $videoCodecArgs += @("-c:v:$varIndex", 'copy')
+            }
+            else {
+                $inLabel = "v$encIndex"
+                $outLabel = "vout$encIndex"
+                if ($variant.IsOriginal) {
+                    $scaleFilters += "[$inLabel]scale=trunc(iw/2)*2:trunc(ih/2)*2[$outLabel]"
+                }
+                else {
+                    $scaleFilters += "[$inLabel]scale=-2:$($variant.Height)[$outLabel]"
+                }
+                $splitLabels += "[$inLabel]"
+                $videoMaps += @('-map', "[$outLabel]")
+                if ($abrUseNvenc) {
+                    $videoCodecArgs += @("-c:v:$varIndex", $abrVideoCodec, "-rc:v:$varIndex", 'vbr', "-cq:v:$varIndex", $videoCrf, "-b:v:$varIndex", '0', "-maxrate:v:$varIndex", $variant.Maxrate, "-bufsize:v:$varIndex", $variant.Bufsize)
+                }
+                else {
+                    $videoCodecArgs += @("-c:v:$varIndex", $abrVideoCodec, "-crf:v:$varIndex", $videoCrf, "-maxrate:v:$varIndex", $variant.Maxrate, "-bufsize:v:$varIndex", $variant.Bufsize)
+                }
+                $encIndex++
+            }
+            $varIndex++
+        }
+
+        $head = if ($useHardsub -and $hardsubFilterRaw) { "[0:v]$hardsubFilterRaw[base];[base]" } else { '[0:v]' }
+        $filterComplex = $head + "split=$encIndex" + ($splitLabels -join '') + ';' + ($scaleFilters -join ';')
+
+        # Audio: encoded once, shared by all variants through the 'aud' rendition group.
+        $audioFilterArgs = @()
+        if ($increaseVol) {
+            $audioFilterArgs += @('-af', 'volume=3dB')
+            $audioPlan.Copy = $false
+            Write-Output 'Audio volume will be increased by 3dB and re-encoded.'
+        }
+        if ($audioPlan.Copy) {
+            $audioCodecArgs = @('-c:a:0', 'copy')
+            Write-Output 'Audio will be copied without re-encoding.'
+        }
+        else {
+            $audioCodecArgs = @('-c:a:0', $audioPlan.Codec, '-b:a:0', $audioPlan.Bitrate)
+            if ($audioPlan.ChannelCount) { $audioCodecArgs += @('-ac:a:0', [string]$audioPlan.ChannelCount) }
+            Write-Output "Audio will be encoded as $($audioPlan.Codec)."
+        }
+
+        $vsmParts = @()
+        for ($k = 0; $k -lt $varIndex; $k++) { $vsmParts += "v:$k,agroup:aud" }
+        $vsmParts += 'a:0,agroup:aud,name:aud'
+        $varStreamMap = $vsmParts -join ' '
+
+        Write-Host 'Using HLS ABR output protocol.' -ForegroundColor Green
+        $segmentPath = Join-Path $outputPath.Trim('"') 'segment_%v_%03d.ts'
+        $playlistPath = Join-Path $outputPath.Trim('"') 'stream_%v.m3u8'
+
+        $ffmpegArgs += @('-filter_complex', $filterComplex)
+        $ffmpegArgs += $videoMaps
+        $ffmpegArgs += @('-map', $selectedAudioSource.MapSpecifier)
+        $ffmpegArgs += $videoCodecArgs
+        $ffmpegArgs += @('-preset', $abrPreset, '-pix_fmt', $pixFmt, '-movflags', '+faststart', '-profile:v', 'main', '-level', $h264Level)
+        $ffmpegArgs += $audioFilterArgs
+        $ffmpegArgs += $audioCodecArgs
+        $ffmpegArgs += @('-f', 'hls', '-hls_time', $hlsTime, '-hls_playlist_type', 'vod', '-hls_list_size', '0', '-master_pl_name', 'master.m3u8', '-hls_flags', 'independent_segments', '-hls_segment_type', 'mpegts', '-var_stream_map', $varStreamMap, '-hls_segment_filename', $segmentPath, $playlistPath)
     }
     else {
-        $ffmpegArgs += @('-map', '0:v:0', '-c:v', $videoCodec, '-preset', $videoPreset, '-pix_fmt', $pixFmt, '-movflags', '+faststart', '-profile:v', 'main', '-level', $h264Level)
-        $ffmpegArgs += $videoRateControlArgs
-        Write-Output 'Video will be re-encoded to AVC (H.264) 8-bit.'
-    }
-
-    if ($increaseVol) {
-        $ffmpegArgs += @('-af', 'volume=3dB')
-        $audioPlan.Copy = $false
-        Write-Output 'Audio volume will be increased by 3dB and re-encoded.'
-    }
-
-    if ($audioPlan.Copy) {
-        Write-Output 'Audio will be copied without re-encoding.'
-        $ffmpegArgs += @('-map', $selectedAudioSource.MapSpecifier, '-c:a:0', 'copy')
-    }
-    else {
-        $ffmpegArgs += @('-map', $selectedAudioSource.MapSpecifier, '-c:a:0', $audioPlan.Codec, '-b:a:0', $audioPlan.Bitrate)
-        if ($audioPlan.ChannelCount) {
-            $ffmpegArgs += @('-ac:a:0', [string]$audioPlan.ChannelCount)
+        if (-not $forceReencode) {
+            Write-Output 'Video is already AVC 8-bit and will be copied without re-encoding.'
+            $ffmpegArgs += @('-map', '0:v:0', '-c:v', 'copy')
         }
-        if ($audioPlan.ForcedAc3ToAac) {
-            Write-Output "AC3 audio from $($selectedAudioSource.Description) will be transcoded to AAC because -TranscodeAc3ToAac was requested."
+        else {
+            $ffmpegArgs += @('-map', '0:v:0', '-c:v', $videoCodec, '-preset', $videoPreset, '-pix_fmt', $pixFmt, '-movflags', '+faststart', '-profile:v', 'main', '-level', $h264Level)
+            $ffmpegArgs += $videoRateControlArgs
+            Write-Output 'Video will be re-encoded to AVC (H.264) 8-bit.'
         }
-        Write-Output "Audio will be encoded as $($audioPlan.Codec)."
-    }
 
-    Write-Host 'Using HLS output protocol.' -ForegroundColor Green
-    $segmentPath = Join-Path $outputPath.Trim('"') 'segment_%03d.ts'
-    $playlistPath = Join-Path $outputPath.Trim('"') 'stream.m3u8'
-    $ffmpegArgs += @('-f', 'hls', '-hls_time', $hlsTime, '-hls_playlist_type', 'vod', '-hls_list_size', '0', '-master_pl_name', 'master.m3u8', '-hls_flags', 'independent_segments', '-hls_segment_type', 'mpegts', '-hls_segment_filename', $segmentPath, $playlistPath)
+        if ($increaseVol) {
+            $ffmpegArgs += @('-af', 'volume=3dB')
+            $audioPlan.Copy = $false
+            Write-Output 'Audio volume will be increased by 3dB and re-encoded.'
+        }
+
+        if ($audioPlan.Copy) {
+            Write-Output 'Audio will be copied without re-encoding.'
+            $ffmpegArgs += @('-map', $selectedAudioSource.MapSpecifier, '-c:a:0', 'copy')
+        }
+        else {
+            $ffmpegArgs += @('-map', $selectedAudioSource.MapSpecifier, '-c:a:0', $audioPlan.Codec, '-b:a:0', $audioPlan.Bitrate)
+            if ($audioPlan.ChannelCount) {
+                $ffmpegArgs += @('-ac:a:0', [string]$audioPlan.ChannelCount)
+            }
+            if ($audioPlan.ForcedAc3ToAac) {
+                Write-Output "AC3 audio from $($selectedAudioSource.Description) will be transcoded to AAC because -TranscodeAc3ToAac was requested."
+            }
+            Write-Output "Audio will be encoded as $($audioPlan.Codec)."
+        }
+
+        Write-Host 'Using HLS output protocol.' -ForegroundColor Green
+        $segmentPath = Join-Path $outputPath.Trim('"') 'segment_%03d.ts'
+        $playlistPath = Join-Path $outputPath.Trim('"') 'stream.m3u8'
+        $ffmpegArgs += @('-f', 'hls', '-hls_time', $hlsTime, '-hls_playlist_type', 'vod', '-hls_list_size', '0', '-master_pl_name', 'master.m3u8', '-hls_flags', 'independent_segments', '-hls_segment_type', 'mpegts', '-hls_segment_filename', $segmentPath, $playlistPath)
+    }
 
     Write-Host "`nCommand to execute:"
     Write-Host "ffmpeg $($ffmpegArgs -join ' ')`n"
@@ -1144,6 +1232,7 @@ function Invoke-HlsConversion {
             S3Storage = $s3Storage
             MediaType = $mediaType
             StoragePlan = $storagePlan
+            FfmpegArgs = $ffmpegArgs
         }
     }
 
@@ -1179,6 +1268,7 @@ function Invoke-HlsConversion {
         S3Storage = $s3Storage
         MediaType = $mediaType
         StoragePlan = $storagePlan
+        FfmpegArgs = $ffmpegArgs
     }
 }
 
