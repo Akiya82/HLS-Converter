@@ -505,6 +505,177 @@ function Resolve-InternalAudioSelection {
     throw "Unable to match an internal audio track for '$VideoPath'. Expected profile: $(Format-AudioSelectionProfile $ReferenceProfile)"
 }
 
+function Get-AudioChannelCount {
+    [CmdletBinding()]
+    param([object]$AudioStream)
+
+    if (-not $AudioStream) {
+        return $null
+    }
+
+    $channelCount = 0
+    if ($AudioStream.channels -and [int]::TryParse([string]$AudioStream.channels, [ref]$channelCount) -and $channelCount -gt 0) {
+        return $channelCount
+    }
+
+    return $null
+}
+
+function Get-AudioBitrateValue {
+    [CmdletBinding()]
+    param([object]$AudioStream)
+
+    if (-not $AudioStream -or -not $AudioStream.bit_rate) {
+        return 0
+    }
+
+    $bitrate = 0
+    if ([int]::TryParse([string]$AudioStream.bit_rate, [ref]$bitrate) -and $bitrate -gt 0) {
+        return $bitrate
+    }
+
+    return 0
+}
+
+function Get-DefaultAacBitrate {
+    [CmdletBinding()]
+    param([object]$AudioStream)
+
+    $channelCount = Get-AudioChannelCount -AudioStream $AudioStream
+    if ($channelCount -ge 6) {
+        return '384k'
+    }
+
+    return '192k'
+}
+
+function ConvertTo-KilobitRateString {
+    [CmdletBinding()]
+    param([int]$Bitrate)
+
+    if ($Bitrate -le 0) {
+        return $null
+    }
+
+    return "$([int][math]::Round($Bitrate / 1000))k"
+}
+
+function Resolve-SelectedAudioSource {
+    [CmdletBinding()]
+    param(
+        [array]$AudioStreams,
+        [object]$PrimaryAudio,
+        [bool]$UseExternalAudio,
+        [string]$ExternalAudioPath
+    )
+
+    if ($UseExternalAudio) {
+        if ([string]::IsNullOrWhiteSpace($ExternalAudioPath)) {
+            throw 'External audio path is required.'
+        }
+
+        $externalMediaInfo = Get-HlsMediaInfo -SourcePath $ExternalAudioPath
+        $externalAudioStream = $externalMediaInfo.streams | Where-Object { $_.codec_type -eq 'audio' } | Select-Object -First 1
+        if (-not $externalAudioStream) {
+            throw "No audio tracks were found in external audio file: $ExternalAudioPath"
+        }
+
+        return [pscustomobject]@{
+            Stream = $externalAudioStream
+            MapSpecifier = '1:a:0'
+            Description = "external audio file '$ExternalAudioPath'"
+        }
+    }
+
+    if (-not $PrimaryAudio) {
+        throw 'No audio tracks were found.'
+    }
+
+    $audioIndices = @($AudioStreams | ForEach-Object { $_.index })
+    $audioOrdinal = [array]::IndexOf($audioIndices, $PrimaryAudio.index)
+    if ($audioOrdinal -lt 0) {
+        throw "Unable to resolve ffmpeg audio ordinal for stream index $($PrimaryAudio.index)."
+    }
+
+    return [pscustomobject]@{
+        Stream = $PrimaryAudio
+        MapSpecifier = "0:a:$audioOrdinal"
+        Description = "internal audio stream index $($PrimaryAudio.index)"
+    }
+}
+
+function Resolve-AudioEncodingPlan {
+    [CmdletBinding()]
+    param(
+        [object]$AudioStream,
+        [bool]$IncreaseVol,
+        [bool]$TranscodeAc3ToAac
+    )
+
+    $audioCodec = 'aac'
+    $audioBitrate = '192k'
+    $audioCopy = $false
+    $sourceCodec = [string]($AudioStream.codec_name ?? '')
+    $sourceBitrate = Get-AudioBitrateValue -AudioStream $AudioStream
+
+    if ($AudioStream.channel_layout -eq '5.1(side)') {
+        $audioCodec = 'ac3'
+        $audioBitrate = '640k'
+    }
+
+    $forcedAc3ToAac = $false
+    if ($sourceCodec -eq 'ac3' -and $TranscodeAc3ToAac) {
+        $audioCodec = 'aac'
+        $audioBitrate = if ($sourceBitrate -gt 0) {
+            ConvertTo-KilobitRateString -Bitrate $sourceBitrate
+        }
+        else {
+            Get-DefaultAacBitrate -AudioStream $AudioStream
+        }
+        $forcedAc3ToAac = $true
+    }
+
+    $canCopyAc3 = -not $IncreaseVol -and $sourceCodec -eq 'ac3' -and $sourceBitrate -gt 192000 -and -not $forcedAc3ToAac
+    if ($canCopyAc3 -or (-not $IncreaseVol -and $sourceCodec -eq $audioCodec)) {
+        $audioCopy = $true
+    }
+
+    return [pscustomobject]@{
+        Codec = $audioCodec
+        Bitrate = $audioBitrate
+        Copy = $audioCopy
+        SourceCodec = $sourceCodec
+        SourceBitrate = $sourceBitrate
+        ForcedAc3ToAac = $forcedAc3ToAac
+        ChannelCount = Get-AudioChannelCount -AudioStream $AudioStream
+    }
+}
+
+function Resolve-TranscodeAc3ToAacPreference {
+    [CmdletBinding()]
+    param(
+        [bool]$CurrentValue,
+        [bool]$WasExplicitlySet,
+        [object]$AudioStream,
+        [hashtable]$PromptState,
+        [switch]$NonInteractive
+    )
+
+    if ($WasExplicitlySet -or $NonInteractive -or -not $AudioStream) {
+        return $CurrentValue
+    }
+
+    if ([string]($AudioStream.codec_name ?? '') -ne 'ac3') {
+        return $CurrentValue
+    }
+
+    return Read-HlsYesNo `
+        -PromptState $PromptState `
+        -Prompt 'Transcode AC3 audio to AAC?' `
+        -Default $false `
+        -NonInteractive:$NonInteractive
+}
+
 function Get-VideoFrameRate {
     [CmdletBinding()]
     param([string]$Rate)
@@ -529,6 +700,51 @@ function Get-VideoFrameRate {
         return 0.0
     }
     return $num / $den
+}
+
+function Get-AbrVariantPlan {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][int]$SourceWidth,
+        [Parameter(Mandatory)][int]$SourceHeight
+    )
+
+    $rungs = @(
+        [pscustomobject]@{ Name = '2160'; Height = 2160; Maxrate = '16000k'; Bufsize = '24000k' }
+        [pscustomobject]@{ Name = '1440'; Height = 1440; Maxrate = '9000k';  Bufsize = '13500k' }
+        [pscustomobject]@{ Name = '1080'; Height = 1080; Maxrate = '5000k';  Bufsize = '7500k' }
+        [pscustomobject]@{ Name = '720';  Height = 720;  Maxrate = '2800k';  Bufsize = '4200k' }
+        [pscustomobject]@{ Name = '480';  Height = 480;  Maxrate = '1400k';  Bufsize = '2100k' }
+        [pscustomobject]@{ Name = '360';  Height = 360;  Maxrate = '800k';   Bufsize = '1200k' }
+    )
+
+    # Original cap: smallest rung whose height is >= source; clamp to top rung for oversized sources.
+    $originalRung = $rungs | Where-Object { $_.Height -ge $SourceHeight } | Select-Object -Last 1
+    if (-not $originalRung) { $originalRung = $rungs[0] }
+
+    $plan = @(
+        [pscustomobject]@{
+            Name       = "$SourceHeight"
+            Height     = $SourceHeight
+            IsOriginal = $true
+            Maxrate    = $originalRung.Maxrate
+            Bufsize    = $originalRung.Bufsize
+        }
+    )
+
+    # Up to two rungs strictly below the source height (rungs are ordered high->low).
+    $lower = @($rungs | Where-Object { $_.Height -lt $SourceHeight } | Select-Object -First 2)
+    foreach ($rung in $lower) {
+        $plan += [pscustomobject]@{
+            Name       = $rung.Name
+            Height     = $rung.Height
+            IsOriginal = $false
+            Maxrate    = $rung.Maxrate
+            Bufsize    = $rung.Bufsize
+        }
+    }
+
+    return $plan
 }
 
 function Get-H264Level {
@@ -659,6 +875,7 @@ function Invoke-HlsConversion {
         [Nullable[bool]]$UseExternalAudio,
         [string]$ExternalAudioPath,
         [Nullable[int]]$InternalAudioIndex,
+        [switch]$TranscodeAc3ToAac,
         [Nullable[bool]]$UseHardsub,
         [ValidateSet('external', 'internal')]
         [string]$SubtitleSource,
@@ -674,6 +891,7 @@ function Invoke-HlsConversion {
 
     Set-HlsConsoleEncoding
     $promptState = New-HlsPromptState
+    $transcodeAc3ToAacWasExplicitlySet = $PSBoundParameters.ContainsKey('TranscodeAc3ToAac')
 
     $nameMovie = if ($NameMovie) { $NameMovie } else { Read-HlsInput -PromptState $promptState -Prompt 'Enter media name (lowercase, no spaces)' -NonInteractive:$NonInteractive }
     $sourcePath = if ($SourcePath) { $SourcePath } else { Read-HlsInput -PromptState $promptState -Prompt 'Enter the source media file path' -NonInteractive:$NonInteractive }
@@ -830,35 +1048,28 @@ function Invoke-HlsConversion {
         }
     }
 
-    if (-not $primaryAudio -and -not $useExternalAudio) {
-        throw 'No audio tracks were found.'
-    }
+    $selectedAudioSource = Resolve-SelectedAudioSource `
+        -AudioStreams $audioStreams `
+        -PrimaryAudio $primaryAudio `
+        -UseExternalAudio $useExternalAudio `
+        -ExternalAudioPath $externalAudioPath
+    $selectedAudioStream = $selectedAudioSource.Stream
+    $transcodeAc3ToAac = Resolve-TranscodeAc3ToAacPreference `
+        -CurrentValue:$TranscodeAc3ToAac `
+        -WasExplicitlySet:$transcodeAc3ToAacWasExplicitlySet `
+        -AudioStream $selectedAudioStream `
+        -PromptState $promptState `
+        -NonInteractive:$NonInteractive
+    $audioPlan = Resolve-AudioEncodingPlan `
+        -AudioStream $selectedAudioStream `
+        -IncreaseVol:$increaseVol `
+        -TranscodeAc3ToAac:$transcodeAc3ToAac
 
-    $audioCodec = 'aac'
-    $audioBitrate = '192k'
-    $audioCopy = $false
-    if ($primaryAudio) {
-        if ($primaryAudio.channel_layout -eq '5.1(side)') {
-            $audioCodec = 'ac3'
-            $audioBitrate = '640k'
-        }
-        $sourceBitrate = 0
-        if ($primaryAudio.bit_rate) {
-            [void][int]::TryParse([string]$primaryAudio.bit_rate, [ref]$sourceBitrate)
-        }
-        $canCopyAc3 = -not $increaseVol -and $primaryAudio.codec_name -eq 'ac3' -and $sourceBitrate -gt 192000
-        if ($canCopyAc3 -or (-not $increaseVol -and $primaryAudio.codec_name -eq $audioCodec)) {
-            $audioCopy = $true
-        }
+    $ffmpegArgs = @('-hide_banner', '-y')
+    if (-not $forceReencode -and [System.IO.Path]::GetExtension($sourcePath).ToLowerInvariant() -eq '.avi') {
+        $ffmpegArgs += @('-fflags', '+genpts')
     }
-
-    $audioOrdinal = $null
-    if ($primaryAudio) {
-        $audioIndices = @($audioStreams | ForEach-Object { $_.index })
-        $audioOrdinal = [array]::IndexOf($audioIndices, $primaryAudio.index)
-    }
-
-    $ffmpegArgs = @('-hide_banner', '-y', '-i', (Format-FfmpegArgumentPath $sourcePath))
+    $ffmpegArgs += @('-i', (Format-FfmpegArgumentPath $sourcePath))
     if ($Debug) { $ffmpegArgs += @('-loglevel', 'debug') }
     if ($useExternalAudio -and $externalAudioPath) { $ffmpegArgs += @('-i', (Format-FfmpegArgumentPath $externalAudioPath)) }
     if ($useHardsub -and $hardsubFilter) { $ffmpegArgs += @('-vf', $hardsubFilter) }
@@ -875,17 +1086,23 @@ function Invoke-HlsConversion {
 
     if ($increaseVol) {
         $ffmpegArgs += @('-af', 'volume=3dB')
-        $audioCopy = $false
+        $audioPlan.Copy = $false
         Write-Output 'Audio volume will be increased by 3dB and re-encoded.'
     }
 
-    if ($audioCopy) {
+    if ($audioPlan.Copy) {
         Write-Output 'Audio will be copied without re-encoding.'
-        $ffmpegArgs += @('-map', ($useExternalAudio ? '1:a:0' : "0:a:$audioOrdinal"), '-c:a:0', 'copy')
+        $ffmpegArgs += @('-map', $selectedAudioSource.MapSpecifier, '-c:a:0', 'copy')
     }
     else {
-        $ffmpegArgs += @('-map', ($useExternalAudio ? '1:a:0' : "0:a:$audioOrdinal"), '-c:a:0', $audioCodec, '-b:a:0', $audioBitrate)
-        Write-Output "Audio will be encoded as $audioCodec."
+        $ffmpegArgs += @('-map', $selectedAudioSource.MapSpecifier, '-c:a:0', $audioPlan.Codec, '-b:a:0', $audioPlan.Bitrate)
+        if ($audioPlan.ChannelCount) {
+            $ffmpegArgs += @('-ac:a:0', [string]$audioPlan.ChannelCount)
+        }
+        if ($audioPlan.ForcedAc3ToAac) {
+            Write-Output "AC3 audio from $($selectedAudioSource.Description) will be transcoded to AAC because -TranscodeAc3ToAac was requested."
+        }
+        Write-Output "Audio will be encoded as $($audioPlan.Codec)."
     }
 
     Write-Host 'Using HLS output protocol.' -ForegroundColor Green
@@ -960,6 +1177,7 @@ function Invoke-HlsSingleWorkflow {
         [Nullable[bool]]$UseExternalAudio,
         [string]$ExternalAudioPath,
         [Nullable[int]]$InternalAudioIndex,
+        [switch]$TranscodeAc3ToAac,
         [Nullable[bool]]$UseHardsub,
         [ValidateSet('external', 'internal')]
         [string]$SubtitleSource,
@@ -1011,6 +1229,7 @@ function Invoke-HlsQueueWorkflow {
         [string]$S3Storage,
         [string]$MediaType,
         [Nullable[int]]$InternalAudioIndex,
+        [switch]$TranscodeAc3ToAac,
         [string[]]$InputQueue,
         [string]$InputQueueJson,
         [switch]$Debug,
@@ -1025,6 +1244,7 @@ function Invoke-HlsQueueWorkflow {
 
     Set-HlsConsoleEncoding
     $promptState = New-HlsPromptState -InputQueue $InputQueue -InputQueueJson $InputQueueJson
+    $transcodeAc3ToAacWasExplicitlySet = $PSBoundParameters.ContainsKey('TranscodeAc3ToAac')
     if (-not $PSBoundParameters.ContainsKey('AutoConfirm')) {
         $AutoConfirm = $true
     }
@@ -1124,6 +1344,7 @@ function Invoke-HlsQueueWorkflow {
     $externalAudioBase = $null
     $audioSelectionMode = $null
     $selectedInternalAudioProfile = $null
+    $selectedInternalAudio = $null
 
     if ($audioStreams) {
         if ($null -ne $InternalAudioIndex) {
@@ -1180,6 +1401,31 @@ function Invoke-HlsQueueWorkflow {
                 throw "External audio file not found: $externalAudioBase"
             }
         }
+    }
+
+    $firstSelectedAudioSource = $null
+    if ($useExternalAudio -and $externalAudioBase) {
+        $firstSelectedAudioSource = Resolve-SelectedAudioSource `
+            -AudioStreams $audioStreams `
+            -PrimaryAudio $null `
+            -UseExternalAudio $true `
+            -ExternalAudioPath $externalAudioBase
+    }
+    elseif ($selectedInternalAudio) {
+        $firstSelectedAudioSource = Resolve-SelectedAudioSource `
+            -AudioStreams $audioStreams `
+            -PrimaryAudio $selectedInternalAudio `
+            -UseExternalAudio $false `
+            -ExternalAudioPath $null
+    }
+
+    if ($firstSelectedAudioSource) {
+        $TranscodeAc3ToAac = Resolve-TranscodeAc3ToAacPreference `
+            -CurrentValue:$TranscodeAc3ToAac `
+            -WasExplicitlySet:$transcodeAc3ToAacWasExplicitlySet `
+            -AudioStream $firstSelectedAudioSource.Stream `
+            -PromptState $promptState `
+            -NonInteractive:$NonInteractive
     }
 
     $externalSubtitlesCandidates = @()
@@ -1255,6 +1501,7 @@ function Invoke-HlsQueueWorkflow {
                 IncreaseVol = $increaseVol
                 UseExternalAudio = $useExternalAudio
                 InternalAudioIndex = $episodeInternalAudioIndex
+                TranscodeAc3ToAac = $TranscodeAc3ToAac
                 UseHardsub = $useHardsub
                 InternalSubtitlesIndex = $internalSubtitlesIndex
                 AutoConfirm = $AutoConfirm

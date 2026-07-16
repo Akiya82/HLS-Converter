@@ -51,6 +51,7 @@ Describe "Hls-Converter" {
                         codec_type = 'audio'
                         codec_name = 'aac'
                         channel_layout = 'stereo'
+                        channels = 2
                         tags = [pscustomobject]@{
                             language = 'jpn'
                             title = 'Japanese'
@@ -61,6 +62,7 @@ Describe "Hls-Converter" {
                         codec_type = 'audio'
                         codec_name = 'ac3'
                         channel_layout = '5.1(side)'
+                        channels = 6
                         bit_rate = '640000'
                         tags = [pscustomobject]@{
                             language = 'rus'
@@ -77,6 +79,36 @@ Describe "Hls-Converter" {
                     }
                 )
                 format = [pscustomobject]@{}
+            }
+        }
+
+        Context "Get-AbrVariantPlan" {
+            It "returns original plus two lower rungs for 1080p" {
+                $plan = Get-AbrVariantPlan -SourceWidth 1920 -SourceHeight 1080
+                @($plan).Count | Should -Be 3
+                $plan[0].IsOriginal | Should -BeTrue
+                $plan.Height | Should -Be @(1080, 720, 480)
+            }
+            It "returns 720/480/360 for 720p" {
+                $plan = Get-AbrVariantPlan -SourceWidth 1280 -SourceHeight 720
+                $plan.Height | Should -Be @(720, 480, 360)
+            }
+            It "returns only one lower rung for 480p" {
+                $plan = Get-AbrVariantPlan -SourceWidth 854 -SourceHeight 480
+                $plan.Height | Should -Be @(480, 360)
+            }
+            It "returns single-element plan for 360p (fallback signal)" {
+                $plan = Get-AbrVariantPlan -SourceWidth 640 -SourceHeight 360
+                @($plan).Count | Should -Be 1
+                $plan[0].IsOriginal | Should -BeTrue
+            }
+            It "keeps native height for non-standard source and picks two strictly-lower rungs" {
+                $plan = Get-AbrVariantPlan -SourceWidth 1422 -SourceHeight 800
+                $plan.Height | Should -Be @(800, 720, 480)
+            }
+            It "caps original bitrate by the nearest rung at or above its height" {
+                $plan = Get-AbrVariantPlan -SourceWidth 1422 -SourceHeight 800
+                $plan[0].Maxrate | Should -Be '5000k'
             }
         }
 
@@ -202,6 +234,366 @@ Describe "Hls-Converter" {
                 -NonInteractive
 
             ($result | Where-Object { $_.PSTypeNames -contains 'HlsConvertResult' } | Select-Object -Last 1).Success | Should -Be $true
+        }
+
+        It "keeps default AC3 copy behavior when AC3 to AAC transcoding is not requested" {
+            Mock Get-HlsMediaInfo { $script:mockMediaInfo }
+            Mock Get-MediaStoragePlan {
+                [pscustomobject]@{
+                    Backend = "minio"
+                    OutputPath = "D:\out"
+                    UploadPath = "media/series/demo"
+                    TargetPath = "media/series/demo"
+                    S3Storage = "1"
+                }
+            }
+            Mock Convert-PathForFFmpegExec { param($Path) $Path }
+            Mock Format-FilePath { param($Path) $Path }
+            Mock Write-Host {}
+
+            $result = @(Invoke-HlsConversion `
+                -NameMovie 'demo' `
+                -SourcePath 'D:\video.mkv' `
+                -OutputPath 'D:\out' `
+                -S3Storage '1' `
+                -MediaType 'series' `
+                -ReEncode $false `
+                -IncreaseVol $false `
+                -UseExternalAudio $false `
+                -InternalAudioIndex 2 `
+                -UseHardsub $false `
+                -DryRun `
+                -NonInteractive)
+
+            $result | Should -Contain 'Audio will be copied without re-encoding.'
+            Assert-MockCalled Write-Host -Exactly 1 -ParameterFilter { $Object -like 'ffmpeg * -c:a:0 copy*' }
+        }
+
+        It "transcodes internal AC3 to AAC when requested and preserves channel count" {
+            Mock Get-HlsMediaInfo { $script:mockMediaInfo }
+            Mock Get-MediaStoragePlan {
+                [pscustomobject]@{
+                    Backend = "minio"
+                    OutputPath = "D:\out"
+                    UploadPath = "media/series/demo"
+                    TargetPath = "media/series/demo"
+                    S3Storage = "1"
+                }
+            }
+            Mock Convert-PathForFFmpegExec { param($Path) $Path }
+            Mock Format-FilePath { param($Path) $Path }
+            Mock Write-Host {}
+
+            $result = @(Invoke-HlsConversion `
+                -NameMovie 'demo' `
+                -SourcePath 'D:\video.mkv' `
+                -OutputPath 'D:\out' `
+                -S3Storage '1' `
+                -MediaType 'series' `
+                -ReEncode $false `
+                -IncreaseVol $false `
+                -UseExternalAudio $false `
+                -InternalAudioIndex 2 `
+                -TranscodeAc3ToAac `
+                -UseHardsub $false `
+                -DryRun `
+                -NonInteractive)
+
+            $result | Should -Contain 'AC3 audio from internal audio stream index 2 will be transcoded to AAC because -TranscodeAc3ToAac was requested.'
+            $result | Should -Contain 'Audio will be encoded as aac.'
+            Assert-MockCalled Write-Host -Exactly 1 -ParameterFilter {
+                $Object -like 'ffmpeg * -c:a:0 aac*' -and
+                $Object -like '* -b:a:0 640k *' -and
+                $Object -like '* -ac:a:0 6 *' -and
+                $Object -notlike '*aac_channel_layout*'
+            }
+        }
+
+        It "asks whether to transcode AC3 to AAC only when the selected interactive source is AC3" {
+            Mock Get-HlsMediaInfo { $script:mockMediaInfo }
+            Mock Get-MediaStoragePlan {
+                [pscustomobject]@{
+                    Backend = "minio"
+                    OutputPath = "D:\out"
+                    UploadPath = "media/series/demo"
+                    TargetPath = "media/series/demo"
+                    S3Storage = "1"
+                }
+            }
+            Mock Convert-PathForFFmpegExec { param($Path) $Path }
+            Mock Format-FilePath { param($Path) $Path }
+            Mock Read-HlsYesNo {
+                if ($Prompt -eq 'Transcode AC3 audio to AAC?') {
+                    return $true
+                }
+
+                throw "Unexpected yes/no prompt: $Prompt"
+            }
+            Mock Write-Host {}
+
+            $result = @(Invoke-HlsConversion `
+                -NameMovie 'demo' `
+                -SourcePath 'D:\video.mkv' `
+                -OutputPath 'D:\out' `
+                -S3Storage '1' `
+                -MediaType 'series' `
+                -ReEncode $false `
+                -IncreaseVol $false `
+                -UseExternalAudio $false `
+                -InternalAudioIndex 2 `
+                -UseHardsub $false `
+                -DryRun)
+
+            $result | Should -Contain 'AC3 audio from internal audio stream index 2 will be transcoded to AAC because -TranscodeAc3ToAac was requested.'
+            Assert-MockCalled Read-HlsYesNo -Exactly 1 -ParameterFilter { $Prompt -eq 'Transcode AC3 audio to AAC?' }
+        }
+
+        It "does not ask about AC3 to AAC when the selected audio is not AC3" {
+            Mock Get-HlsMediaInfo { $script:mockMediaInfo }
+            Mock Get-MediaStoragePlan {
+                [pscustomobject]@{
+                    Backend = "minio"
+                    OutputPath = "D:\out"
+                    UploadPath = "media/series/demo"
+                    TargetPath = "media/series/demo"
+                    S3Storage = "1"
+                }
+            }
+            Mock Convert-PathForFFmpegExec { param($Path) $Path }
+            Mock Format-FilePath { param($Path) $Path }
+            Mock Read-HlsYesNo { throw "Unexpected yes/no prompt: $Prompt" }
+            Mock Write-Host {}
+
+            $result = @(Invoke-HlsConversion `
+                -NameMovie 'demo' `
+                -SourcePath 'D:\video.mkv' `
+                -OutputPath 'D:\out' `
+                -S3Storage '1' `
+                -MediaType 'series' `
+                -ReEncode $false `
+                -IncreaseVol $false `
+                -UseExternalAudio $false `
+                -InternalAudioIndex 1 `
+                -UseHardsub $false `
+                -DryRun)
+
+            $result | Should -Contain 'Audio will be copied without re-encoding.'
+            Assert-MockCalled Read-HlsYesNo -Exactly 0 -ParameterFilter { $Prompt -eq 'Transcode AC3 audio to AAC?' }
+        }
+
+        It "re-encodes AC3 to AAC when volume increase is enabled and transcoding is requested" {
+            Mock Get-HlsMediaInfo { $script:mockMediaInfo }
+            Mock Get-MediaStoragePlan {
+                [pscustomobject]@{
+                    Backend = "minio"
+                    OutputPath = "D:\out"
+                    UploadPath = "media/series/demo"
+                    TargetPath = "media/series/demo"
+                    S3Storage = "1"
+                }
+            }
+            Mock Convert-PathForFFmpegExec { param($Path) $Path }
+            Mock Format-FilePath { param($Path) $Path }
+            Mock Write-Host {}
+
+            $result = @(Invoke-HlsConversion `
+                -NameMovie 'demo' `
+                -SourcePath 'D:\video.mkv' `
+                -OutputPath 'D:\out' `
+                -S3Storage '1' `
+                -MediaType 'series' `
+                -ReEncode $false `
+                -IncreaseVol $true `
+                -UseExternalAudio $false `
+                -InternalAudioIndex 2 `
+                -TranscodeAc3ToAac `
+                -UseHardsub $false `
+                -DryRun `
+                -NonInteractive)
+
+            $result | Should -Contain 'Audio volume will be increased by 3dB and re-encoded.'
+            $result | Should -Contain 'Audio will be encoded as aac.'
+            Assert-MockCalled Write-Host -Exactly 1 -ParameterFilter { $Object -like 'ffmpeg * -af volume=3dB * -c:a:0 aac*' }
+        }
+
+        It "uses external audio metadata for AC3 to AAC decisions" {
+            $externalAudioInfo = [pscustomobject]@{
+                streams = @(
+                    [pscustomobject]@{
+                        index = 0
+                        codec_type = 'audio'
+                        codec_name = 'ac3'
+                        channel_layout = '5.1(side)'
+                        channels = 6
+                        tags = [pscustomobject]@{
+                            language = 'eng'
+                            title = 'External'
+                        }
+                    }
+                )
+                format = [pscustomobject]@{}
+            }
+
+            Mock Get-HlsMediaInfo {
+                if ($SourcePath -eq 'D:\external.ac3') {
+                    return $externalAudioInfo
+                }
+
+                return $script:mockMediaInfo
+            }
+            Mock Get-MediaStoragePlan {
+                [pscustomobject]@{
+                    Backend = "minio"
+                    OutputPath = "D:\out"
+                    UploadPath = "media/series/demo"
+                    TargetPath = "media/series/demo"
+                    S3Storage = "1"
+                }
+            }
+            Mock Convert-PathForFFmpegExec { param($Path) $Path }
+            Mock Format-FilePath { param($Path) $Path }
+            Mock Write-Host {}
+
+            $result = @(Invoke-HlsConversion `
+                -NameMovie 'demo' `
+                -SourcePath 'D:\video.mkv' `
+                -OutputPath 'D:\out' `
+                -S3Storage '1' `
+                -MediaType 'series' `
+                -ReEncode $false `
+                -IncreaseVol $false `
+                -UseExternalAudio $true `
+                -ExternalAudioPath 'D:\external.ac3' `
+                -TranscodeAc3ToAac `
+                -UseHardsub $false `
+                -DryRun `
+                -NonInteractive)
+
+            $result | Should -Contain "AC3 audio from external audio file 'D:\external.ac3' will be transcoded to AAC because -TranscodeAc3ToAac was requested."
+            Assert-MockCalled Write-Host -Exactly 1 -ParameterFilter {
+                $Object -like 'ffmpeg * -i D:\external.ac3 * -c:a:0 aac*' -and
+                $Object -like '* -b:a:0 384k *' -and
+                $Object -like '* -ac:a:0 6 *'
+            }
+        }
+
+        It "keeps non AC3 audio behavior unchanged when AC3 to AAC transcoding is requested" {
+            Mock Get-HlsMediaInfo { $script:mockMediaInfo }
+            Mock Get-MediaStoragePlan {
+                [pscustomobject]@{
+                    Backend = "minio"
+                    OutputPath = "D:\out"
+                    UploadPath = "media/series/demo"
+                    TargetPath = "media/series/demo"
+                    S3Storage = "1"
+                }
+            }
+            Mock Convert-PathForFFmpegExec { param($Path) $Path }
+            Mock Format-FilePath { param($Path) $Path }
+            Mock Write-Host {}
+
+            $result = @(Invoke-HlsConversion `
+                -NameMovie 'demo' `
+                -SourcePath 'D:\video.mkv' `
+                -OutputPath 'D:\out' `
+                -S3Storage '1' `
+                -MediaType 'series' `
+                -ReEncode $false `
+                -IncreaseVol $false `
+                -UseExternalAudio $false `
+                -InternalAudioIndex 1 `
+                -TranscodeAc3ToAac `
+                -UseHardsub $false `
+                -DryRun `
+                -NonInteractive)
+
+            $result | Should -Contain 'Audio will be copied without re-encoding.'
+            Assert-MockCalled Write-Host -Exactly 1 -ParameterFilter { $Object -like 'ffmpeg * -c:a:0 copy*' }
+        }
+
+        It "passes AC3 to AAC queue settings through per episode conversion inputs" {
+            $queueFolder = Join-Path $TestDrive 'queue'
+            $outputBase = Join-Path $TestDrive 'out'
+            New-Item -ItemType Directory -Path $queueFolder -Force | Out-Null
+            New-Item -ItemType Directory -Path $outputBase -Force | Out-Null
+            $episodeOne = Join-Path $queueFolder 'show.s01e01.mkv'
+            $episodeTwo = Join-Path $queueFolder 'show.s01e02.mkv'
+            $audioOne = Join-Path $queueFolder 'show.s01e01.ac3'
+            $audioTwo = Join-Path $queueFolder 'show.s01e02.ac3'
+            New-Item -ItemType File -Path $episodeOne -Force | Out-Null
+            New-Item -ItemType File -Path $episodeTwo -Force | Out-Null
+            New-Item -ItemType File -Path $audioOne -Force | Out-Null
+            New-Item -ItemType File -Path $audioTwo -Force | Out-Null
+
+            Mock Get-HlsMediaInfo { $script:mockMediaInfo }
+            Mock Invoke-HlsConversion {
+                [pscustomobject]@{
+                    PSTypeName = 'HlsConvertResult'
+                    Success = $true
+                    SourcePath = $SourcePath
+                    StoragePlan = [pscustomobject]@{
+                        Backend = 'minio'
+                        OutputPath = $OutputPath
+                        UploadPath = 'media/series/demo'
+                        TargetPath = 'media/series/demo'
+                        S3Storage = '1'
+                    }
+                }
+            }
+            Mock Start-UploadJob {
+                [pscustomobject]@{
+                    Job = [pscustomobject]@{
+                        Id = 1
+                        State = 'Completed'
+                    }
+                    Backend = 'minio'
+                    TargetPath = 'media/series/demo'
+                }
+            }
+            Mock Receive-CompletedUploadJob {
+                $UploadJobs.Clear()
+                @()
+            }
+            Mock Wait-ForUploadSlot { @() }
+            Mock Read-HlsYesNo {
+                if ($Prompt -like 'Continue with this queue?*') {
+                    return $true
+                }
+
+                return $false
+            }
+            Mock Read-HlsChoice {
+                if ($Prompt -like 'Audio source:*') {
+                    return '1'
+                }
+
+                return $Default
+            }
+            Mock Read-HlsInput {
+                if ($Prompt -eq 'Enter the external audio file for the first episode') {
+                    return $audioOne
+                }
+
+                throw "Unexpected prompt: $Prompt"
+            }
+            Mock Write-Host {}
+
+            Invoke-HlsQueueWorkflow `
+                -FirstVideoPath $episodeOne `
+                -OutputPath $outputBase `
+                -NameMovie 'demo' `
+                -S3Storage '1' `
+                -MediaType 'series' `
+                -TranscodeAc3ToAac `
+                -NonInteractive `
+                -DryRun | Out-Null
+
+            Assert-MockCalled Invoke-HlsConversion -Exactly 1 -ParameterFilter {
+                $SourcePath -eq $episodeOne -and $ExternalAudioPath -eq $audioOne -and $TranscodeAc3ToAac
+            }
+            Assert-MockCalled Invoke-HlsConversion -Exactly 1 -ParameterFilter {
+                $SourcePath -eq $episodeTwo -and $ExternalAudioPath -eq $audioTwo -and $TranscodeAc3ToAac
+            }
         }
     }
 }
