@@ -673,6 +673,30 @@ Describe "Hls-Converter" {
                 $line | Should -Match '-af volume=3dB'
                 $line | Should -Match '-var_stream_map'
             }
+
+            It "ignores UseAbr for non-movie media types" {
+                $result = Invoke-HlsConversion -NameMovie 'show' -SourcePath 'D:\show.mkv' -OutputPath 'D:\out' `
+                    -S3Storage '1' -MediaType 'series' -UseAbr $true -ReEncode $false -IncreaseVol $false -UseExternalAudio $false -UseHardsub $false `
+                    -DryRun -NonInteractive -AutoConfirm
+                $line = ($result.FfmpegArgs -join ' ')
+                $line | Should -Not -Match '-var_stream_map'
+                $line | Should -Match 'stream\.m3u8'
+            }
+
+            It "falls back to single-resolution output when the source has no lower rung" {
+                Mock Get-HlsMediaInfo {
+                    [pscustomobject]@{ streams = @(
+                        [pscustomobject]@{ index = 0; codec_type = 'video'; codec_name = 'h264'; pix_fmt = 'yuv420p'; avg_frame_rate = '24/1'; r_frame_rate = '24/1'; width = 640; height = 360 },
+                        [pscustomobject]@{ index = 1; codec_type = 'audio'; codec_name = 'aac'; channel_layout = 'stereo'; channels = 2; bit_rate = '128000'; tags = [pscustomobject]@{ language = 'eng'; title = 'English' } }
+                    ) }
+                }
+                $result = Invoke-HlsConversion -NameMovie 'film' -SourcePath 'D:\film.mkv' -OutputPath 'D:\out' `
+                    -S3Storage '1' -MediaType 'movie' -UseAbr $true -ReEncode $false -IncreaseVol $false -UseExternalAudio $false -UseHardsub $false `
+                    -DryRun -NonInteractive -AutoConfirm
+                $line = ($result.FfmpegArgs -join ' ')
+                $line | Should -Not -Match '-var_stream_map'
+                $line | Should -Match 'stream\.m3u8'
+            }
         }
     }
 }
