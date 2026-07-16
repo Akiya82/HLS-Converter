@@ -1100,10 +1100,14 @@ function Invoke-HlsConversion {
     if ($useAbr) {
         # ABR: decode once, split/scale into variants, let ffmpeg write master.m3u8 via var_stream_map.
         if ($useHardsub) {
-            $abrVideoCodec = 'libx264'; $abrPreset = 'medium'; $abrUseNvenc = $false
+            $abrVideoCodec = 'libx264'
+            $abrPreset = 'medium'
+            $abrUseNvenc = $false
         }
         else {
-            $abrVideoCodec = 'h264_nvenc'; $abrPreset = 'p4'; $abrUseNvenc = $true
+            $abrVideoCodec = 'h264_nvenc'
+            $abrPreset = 'p4'
+            $abrUseNvenc = $true
         }
 
         $copyOriginal = -not $forceReencode
@@ -1170,7 +1174,7 @@ function Invoke-HlsConversion {
         $segmentPath = Join-Path $outputPath.Trim('"') 'segment_%v_%03d.ts'
         $playlistPath = Join-Path $outputPath.Trim('"') 'stream_%v.m3u8'
 
-        $ffmpegArgs += @('-filter_complex', $filterComplex)
+        $ffmpegArgs += @('-filter_complex', "`"$filterComplex`"")
         $ffmpegArgs += $videoMaps
         $ffmpegArgs += @('-map', $selectedAudioSource.MapSpecifier)
         $ffmpegArgs += $videoCodecArgs

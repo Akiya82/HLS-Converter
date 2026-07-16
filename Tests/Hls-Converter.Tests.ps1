@@ -640,6 +640,29 @@ Describe "Hls-Converter" {
                 $line | Should -Match 'split=3'
                 $line | Should -Not -Match '-c:v:0 copy'
             }
+
+            It "quote-wraps the filter_complex when hardsub is combined with ABR" {
+                $result = Invoke-HlsConversion -NameMovie 'film' -SourcePath 'D:\film.mkv' -OutputPath 'D:\out' `
+                    -S3Storage '1' -MediaType 'movie' -UseAbr $true -ReEncode $false -IncreaseVol $false -UseExternalAudio $false `
+                    -UseHardsub $true -SubtitleSource 'external' -ExternalSubtitlesPath 'D:\My Subs\track.srt' `
+                    -DryRun -NonInteractive -AutoConfirm
+                $idx = [array]::IndexOf($result.FfmpegArgs, '-filter_complex')
+                $idx | Should -BeGreaterThan -1
+                $fc = [string]$result.FfmpegArgs[$idx + 1]
+                $fc.StartsWith('"') | Should -BeTrue
+                $fc.EndsWith('"') | Should -BeTrue
+                $fc | Should -Match 'subtitles='
+                $fc | Should -Match 'split=3'
+            }
+
+            It "adds the volume filter when increaseVol is combined with ABR" {
+                $result = Invoke-HlsConversion -NameMovie 'film' -SourcePath 'D:\film.mkv' -OutputPath 'D:\out' `
+                    -S3Storage '1' -MediaType 'movie' -UseAbr $true -ReEncode $false -IncreaseVol $true -UseExternalAudio $false -UseHardsub $false `
+                    -DryRun -NonInteractive -AutoConfirm
+                $line = ($result.FfmpegArgs -join ' ')
+                $line | Should -Match '-af volume=3dB'
+                $line | Should -Match '-var_stream_map'
+            }
         }
     }
 }
