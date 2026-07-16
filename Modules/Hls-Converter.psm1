@@ -1153,26 +1153,35 @@ function Invoke-HlsConversion {
         $head = if ($useHardsub -and $hardsubFilterRaw) { "[0:v]$hardsubFilterRaw[base];[base]" } else { '[0:v]' }
         $filterComplex = $head + "split=$encIndex" + ($splitLabels -join '') + ';' + ($scaleFilters -join ';')
 
-        # Audio: encoded once, shared by all variants through the 'aud' rendition group.
-        $audioFilterArgs = @()
+        # Audio is muxed into every variant (self-contained segments) instead of a shared
+        # EXT-X-MEDIA rendition group: VRChat / AVPro-based players do not read a separate
+        # audio group, so each variant must carry its own audio track.
         if ($increaseVol) {
-            $audioFilterArgs += @('-af', 'volume=3dB')
             $audioPlan.Copy = $false
             Write-Output 'Audio volume will be increased by 3dB and re-encoded.'
         }
+        $audioMaps = @()
+        $audioCodecArgs = @()
+        for ($k = 0; $k -lt $varIndex; $k++) {
+            $audioMaps += @('-map', $selectedAudioSource.MapSpecifier)
+            if ($audioPlan.Copy) {
+                $audioCodecArgs += @("-c:a:$k", 'copy')
+            }
+            else {
+                $audioCodecArgs += @("-c:a:$k", $audioPlan.Codec, "-b:a:$k", $audioPlan.Bitrate)
+                if ($audioPlan.ChannelCount) { $audioCodecArgs += @("-ac:a:$k", [string]$audioPlan.ChannelCount) }
+                if ($increaseVol) { $audioCodecArgs += @("-filter:a:$k", 'volume=3dB') }
+            }
+        }
         if ($audioPlan.Copy) {
-            $audioCodecArgs = @('-c:a:0', 'copy')
-            Write-Output 'Audio will be copied without re-encoding.'
+            Write-Output 'Audio will be copied into each variant without re-encoding.'
         }
         else {
-            $audioCodecArgs = @('-c:a:0', $audioPlan.Codec, '-b:a:0', $audioPlan.Bitrate)
-            if ($audioPlan.ChannelCount) { $audioCodecArgs += @('-ac:a:0', [string]$audioPlan.ChannelCount) }
-            Write-Output "Audio will be encoded as $($audioPlan.Codec)."
+            Write-Output "Audio will be encoded as $($audioPlan.Codec) into each variant."
         }
 
         $vsmParts = @()
-        for ($k = 0; $k -lt $varIndex; $k++) { $vsmParts += "v:$k,agroup:aud" }
-        $vsmParts += 'a:0,agroup:aud,name:aud'
+        for ($k = 0; $k -lt $varIndex; $k++) { $vsmParts += "v:$k,a:$k" }
         $varStreamMap = $vsmParts -join ' '
 
         Write-Host 'Using HLS ABR output protocol.' -ForegroundColor Green
@@ -1181,9 +1190,8 @@ function Invoke-HlsConversion {
 
         $ffmpegArgs += @('-filter_complex', "`"$filterComplex`"")
         $ffmpegArgs += $videoMaps
-        $ffmpegArgs += @('-map', $selectedAudioSource.MapSpecifier)
+        $ffmpegArgs += $audioMaps
         $ffmpegArgs += $videoCodecArgs
-        $ffmpegArgs += $audioFilterArgs
         $ffmpegArgs += $audioCodecArgs
         # var_stream_map contains spaces between entries, so it must be quote-wrapped
         # like filter_complex or Start-Process splits it into separate argv tokens.

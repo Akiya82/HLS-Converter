@@ -641,6 +641,12 @@ Describe "Hls-Converter" {
                 $vsm = [string]$result.FfmpegArgs[$vidx + 1]
                 $vsm.StartsWith('"') | Should -BeTrue
                 $vsm.EndsWith('"') | Should -BeTrue
+                # Audio is muxed into every variant (v:N,a:N), not shared via a rendition
+                # group, because VRChat / AVPro players ignore EXT-X-MEDIA audio groups.
+                $vsm | Should -Match 'v:0,a:0'
+                $vsm | Should -Match 'v:1,a:1'
+                $vsm | Should -Not -Match 'agroup'
+                $line | Should -Match '-c:a:1'
             }
 
             It "re-encodes the original when re-encode is forced" {
@@ -671,7 +677,7 @@ Describe "Hls-Converter" {
                     -S3Storage '1' -MediaType 'movie' -UseAbr $true -ReEncode $false -IncreaseVol $true -UseExternalAudio $false -UseHardsub $false `
                     -DryRun -NonInteractive -AutoConfirm
                 $line = ($result.FfmpegArgs -join ' ')
-                $line | Should -Match '-af volume=3dB'
+                $line | Should -Match '-filter:a:0 volume=3dB'
                 $line | Should -Match '-var_stream_map'
             }
 
