@@ -8,10 +8,12 @@ param(
     [string]$S3Storage,
     [string]$MediaType,
     [Nullable[bool]]$ReEncode,
+    [Nullable[bool]]$UseAbr,
     [Nullable[bool]]$IncreaseVol,
     [Nullable[bool]]$UseExternalAudio,
     [string]$ExternalAudioPath,
     [Nullable[int]]$InternalAudioIndex,
+    [switch]$TranscodeAc3ToAac,
     [Nullable[bool]]$UseHardsub,
     [ValidateSet('external', 'internal')]
     [string]$SubtitleSource,

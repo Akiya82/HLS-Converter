@@ -871,6 +871,7 @@ function Invoke-HlsConversion {
         [string]$S3Storage,
         [string]$MediaType,
         [Nullable[bool]]$ReEncode,
+        [Nullable[bool]]$UseAbr,
         [Nullable[bool]]$IncreaseVol,
         [Nullable[bool]]$UseExternalAudio,
         [string]$ExternalAudioPath,
@@ -904,6 +905,10 @@ function Invoke-HlsConversion {
 
     $s3Storage = Resolve-HlsChoice -Value $S3Storage -PromptState $promptState -Prompt 'Storage backend: 1 = MinIO, 2 = Yandex (default 1)' -Default '1' -NonInteractive:$NonInteractive
     $mediaType = Resolve-HlsMediaType -Value $MediaType -PromptState $promptState -Prompt 'Media type: 1 = series, 2 = movie, 3 = music (default 1)' -Default 'series' -NonInteractive:$NonInteractive
+    $useAbr = $false
+    if ($mediaType -eq 'movie') {
+        $useAbr = Resolve-HlsBoolean -Value $UseAbr -PromptState $promptState -Prompt 'Enable ABR (multiple resolutions)?' -Default $false -NonInteractive:$NonInteractive
+    }
 
     $storagePlan = Get-MediaStoragePlan `
         -NameMovie $nameMovie `
@@ -947,6 +952,20 @@ function Invoke-HlsConversion {
 
     if ($isHevc) { Write-Warning 'Source video is HEVC and will be converted to AVC (H.264).' }
     if ($is10bit) { Write-Warning 'Source video is 10-bit and will be converted to 8-bit.' }
+
+    $variantPlan = $null
+    if ($useAbr) {
+        $variantPlan = @(Get-AbrVariantPlan -SourceHeight ([int]$videoStream.height))
+        if ($variantPlan.Count -lt 2) {
+            Write-Warning "Source height $($videoStream.height)p has no lower ABR rungs. Producing single-resolution output."
+            $useAbr = $false
+            $variantPlan = $null
+        }
+        else {
+            $planHeights = ($variantPlan | ForEach-Object { $_.Height }) -join ', '
+            Write-Output "ABR enabled. Variants (heights): $planHeights"
+        }
+    }
 
     $useHardsub = Resolve-HlsBoolean -Value $UseHardsub -PromptState $promptState -Prompt 'Burn subtitles into the video?' -Default $false -NonInteractive:$NonInteractive
     $hardsubFilter = $null
@@ -1173,6 +1192,7 @@ function Invoke-HlsSingleWorkflow {
         [string]$S3Storage,
         [string]$MediaType,
         [Nullable[bool]]$ReEncode,
+        [Nullable[bool]]$UseAbr,
         [Nullable[bool]]$IncreaseVol,
         [Nullable[bool]]$UseExternalAudio,
         [string]$ExternalAudioPath,
