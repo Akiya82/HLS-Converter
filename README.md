@@ -32,6 +32,7 @@ pwsh ./Convert.HardSub.ps1 `
   -NameMovie demo-show `
   -SourcePath 'D:\media\episode01.mkv' `
   -OutputPath 'D:\out\episode01' `
+  -TranscodeAc3ToAac `
   -S3Storage minio `
   -MediaType series `
   -BucketName example-media `
@@ -47,6 +48,7 @@ pwsh ./Convert.Single.ps1 `
   -NameMovie demo-show `
   -SourcePath 'D:\media\episode01.mkv' `
   -OutputPath 'D:\out\episode01' `
+  -TranscodeAc3ToAac `
   -S3Storage minio `
   -MediaType series `
   -BucketName example-media `
@@ -61,6 +63,7 @@ pwsh ./Convert.Queue.ps1 `
   -FirstVideoPath 'D:\media\episode01.mkv' `
   -OutputPath 'D:\out\episode01' `
   -NameMovie demo-show `
+  -TranscodeAc3ToAac `
   -S3Storage minio `
   -MediaType series `
   -BucketName example-media `
@@ -76,6 +79,8 @@ The public scripts accept storage-related inputs explicitly:
 - `-StorageAlias`: MinIO alias/prefix, used for `mc.exe` targets
 - `-ExpireDays`: expiration metadata window used by storage helpers
 - `-MinioClientExecutablePath`: explicit path to `mc.exe`
+- `-TranscodeAc3ToAac`: opt in to re-encode selected AC3 audio tracks as AAC instead of preserving current AC3 copy behavior when possible
+- `-UseAbr`: movie-only opt-in for adaptive bitrate output; produces the source resolution plus up to 2 lower rungs (from the 2160/1440/1080/720/480/360 ladder) as a single multi-variant HLS master playlist with shared audio; ignored for series/music, and skipped with a warning if the source has no lower rung available
 
 Optional environment variables:
 

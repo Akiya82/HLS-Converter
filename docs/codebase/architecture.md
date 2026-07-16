@@ -11,7 +11,7 @@ The wrappers should stay thin. Reusable behavior belongs in modules.
 ## Module Ownership
 
 - `Modules/Hls-Converter.psm1`
-  Owns the top-level orchestration workflows, prompt/input handling, queue discovery, media matching, audio/subtitle selection, output path building, ffprobe metadata discovery, and ffmpeg/HLS conversion decisions.
+  Owns the top-level orchestration workflows, prompt/input handling, queue discovery, media matching, audio/subtitle selection, output path building, ffprobe metadata discovery for both source and selected external audio, and ffmpeg/HLS conversion decisions.
 - `Modules/Media-Storage.psm1`
   Owns storage backend normalization, upload plan construction, plan resolution, and the standardized upload result shape used by synchronous and background uploads.
 - `Modules/Upload-Queue.psm1`
@@ -48,8 +48,11 @@ Keep dependencies flowing inward from entrypoints to helpers. Avoid moving orche
 - normalizes prompt and parameter input
 - resolves storage and media settings early
 - determines audio, subtitle, and encoding behavior
+- resolves the selected audio source metadata before deciding copy vs re-encode behavior
 - builds output paths and ffmpeg command shape
 - returns machine-consumable output plus a final `HlsConvertResult`
+
+When `-UseAbr` is enabled (movie media type only), `Get-AbrVariantPlan` is a pure helper that builds a variant ladder from the source height: the original height plus up to two lower rungs from the fixed [2160, 1440, 1080, 720, 480, 360] list, or a single rung with a warning if no lower rung exists. `Invoke-HlsConversion` then builds one ffmpeg invocation for the whole ladder: a `-filter_complex` graph splits and scales the decoded video per variant, the original variant is stream-copied when the source is already AVC 8-bit and no re-encode/hardsub is requested (otherwise it is encoded like the lower rungs), and `-var_stream_map` ties the variants together into `master.m3u8` with audio encoded once and shared across variants via an HLS audio rendition group.
 
 ### Conversion Plus Synchronous Upload
 

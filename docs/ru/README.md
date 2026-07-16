@@ -32,6 +32,7 @@ pwsh ./Convert.HardSub.ps1 `
   -NameMovie demo-show `
   -SourcePath 'D:\media\episode01.mkv' `
   -OutputPath 'D:\out\episode01' `
+  -TranscodeAc3ToAac `
   -S3Storage minio `
   -MediaType series `
   -BucketName example-media `
@@ -47,6 +48,7 @@ pwsh ./Convert.Single.ps1 `
   -NameMovie demo-show `
   -SourcePath 'D:\media\episode01.mkv' `
   -OutputPath 'D:\out\episode01' `
+  -TranscodeAc3ToAac `
   -S3Storage minio `
   -MediaType series `
   -BucketName example-media `
@@ -61,6 +63,7 @@ pwsh ./Convert.Queue.ps1 `
   -FirstVideoPath 'D:\media\episode01.mkv' `
   -OutputPath 'D:\out\episode01' `
   -NameMovie demo-show `
+  -TranscodeAc3ToAac `
   -S3Storage minio `
   -MediaType series `
   -BucketName example-media `
@@ -76,6 +79,8 @@ pwsh ./Convert.Queue.ps1 `
 - `-StorageAlias`: alias/prefix для MinIO, используется в целях `mc.exe`
 - `-ExpireDays`: окно expiration metadata, используемое storage-helper'ами
 - `-MinioClientExecutablePath`: явный путь до `mc.exe`
+- `-TranscodeAc3ToAac`: явный opt-in для перекодирования выбранной AC3-дорожки в AAC вместо сохранения текущего поведения с copy AC3, когда это возможно
+- `-UseAbr`: opt-in только для movie; включает adaptive bitrate — исходное разрешение плюс до 2 более низких ступеней (из лестницы 2160/1440/1080/720/480/360) в виде одного multi-variant HLS master playlist с общим аудио; для series/music игнорируется, а если для источника нет более низкой ступени — ABR отключается с предупреждением
 
 Необязательные переменные окружения:
 
