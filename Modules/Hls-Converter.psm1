@@ -1134,12 +1134,17 @@ function Invoke-HlsConversion {
                 }
                 $splitLabels += "[$inLabel]"
                 $videoMaps += @('-map', "[$outLabel]")
+                # Encoder options are per-output (:v:N), never global, so the copied
+                # original stream (-c:v:0 copy) is not handed encoder-only options like -profile.
+                $encoderArgs = @("-c:v:$varIndex", $abrVideoCodec, "-preset:v:$varIndex", $abrPreset, "-profile:v:$varIndex", 'main', "-level:v:$varIndex", $h264Level, "-pix_fmt:v:$varIndex", $pixFmt)
                 if ($abrUseNvenc) {
-                    $videoCodecArgs += @("-c:v:$varIndex", $abrVideoCodec, "-rc:v:$varIndex", 'vbr', "-cq:v:$varIndex", $videoCrf, "-b:v:$varIndex", '0', "-maxrate:v:$varIndex", $variant.Maxrate, "-bufsize:v:$varIndex", $variant.Bufsize)
+                    $encoderArgs += @("-rc:v:$varIndex", 'vbr', "-cq:v:$varIndex", $videoCrf, "-b:v:$varIndex", '0')
                 }
                 else {
-                    $videoCodecArgs += @("-c:v:$varIndex", $abrVideoCodec, "-crf:v:$varIndex", $videoCrf, "-maxrate:v:$varIndex", $variant.Maxrate, "-bufsize:v:$varIndex", $variant.Bufsize)
+                    $encoderArgs += @("-crf:v:$varIndex", $videoCrf)
                 }
+                $encoderArgs += @("-maxrate:v:$varIndex", $variant.Maxrate, "-bufsize:v:$varIndex", $variant.Bufsize)
+                $videoCodecArgs += $encoderArgs
                 $encIndex++
             }
             $varIndex++
@@ -1178,10 +1183,11 @@ function Invoke-HlsConversion {
         $ffmpegArgs += $videoMaps
         $ffmpegArgs += @('-map', $selectedAudioSource.MapSpecifier)
         $ffmpegArgs += $videoCodecArgs
-        $ffmpegArgs += @('-preset', $abrPreset, '-pix_fmt', $pixFmt, '-movflags', '+faststart', '-profile:v', 'main', '-level', $h264Level)
         $ffmpegArgs += $audioFilterArgs
         $ffmpegArgs += $audioCodecArgs
-        $ffmpegArgs += @('-f', 'hls', '-hls_time', $hlsTime, '-hls_playlist_type', 'vod', '-hls_list_size', '0', '-master_pl_name', 'master.m3u8', '-hls_flags', 'independent_segments', '-hls_segment_type', 'mpegts', '-var_stream_map', $varStreamMap, '-hls_segment_filename', $segmentPath, $playlistPath)
+        # var_stream_map contains spaces between entries, so it must be quote-wrapped
+        # like filter_complex or Start-Process splits it into separate argv tokens.
+        $ffmpegArgs += @('-f', 'hls', '-hls_time', $hlsTime, '-hls_playlist_type', 'vod', '-hls_list_size', '0', '-master_pl_name', 'master.m3u8', '-hls_flags', 'independent_segments', '-hls_segment_type', 'mpegts', '-var_stream_map', "`"$varStreamMap`"", '-hls_segment_filename', $segmentPath, $playlistPath)
     }
     else {
         if (-not $forceReencode) {

@@ -630,6 +630,16 @@ Describe "Hls-Converter" {
                 $line | Should -Match 'scale=-2:480'
                 $line | Should -Match '-c:v:0 copy'
                 $line | Should -Match 'stream_%v\.m3u8'
+                # Encoder options are per-output (never global), so the copied original is not
+                # handed -profile:v main (which ffmpeg rejects on a copied stream).
+                $line | Should -Match '-profile:v:1 main'
+                $line | Should -Not -Match '-profile:v main'
+                # var_stream_map has spaces between entries; it must be quote-wrapped or
+                # Start-Process splits it into separate argv tokens and ffmpeg fails.
+                $vidx = [array]::IndexOf($result.FfmpegArgs, '-var_stream_map')
+                $vsm = [string]$result.FfmpegArgs[$vidx + 1]
+                $vsm.StartsWith('"') | Should -BeTrue
+                $vsm.EndsWith('"') | Should -BeTrue
             }
 
             It "re-encodes the original when re-encode is forced" {
