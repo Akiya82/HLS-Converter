@@ -522,6 +522,62 @@ Describe "Hls-Converter" {
             }
         }
 
+        It "asks which external audio track to use and maps the chosen one" {
+            $externalAudioInfo = [pscustomobject]@{
+                streams = @(
+                    [pscustomobject]@{
+                        index = 0
+                        codec_type = 'audio'
+                        codec_name = 'aac'
+                        channel_layout = 'stereo'
+                        channels = 2
+                        tags = [pscustomobject]@{ language = 'jpn'; title = 'Japanese' }
+                    },
+                    [pscustomobject]@{
+                        index = 1
+                        codec_type = 'audio'
+                        codec_name = 'ac3'
+                        channel_layout = '5.1(side)'
+                        channels = 6
+                        bit_rate = '640000'
+                        tags = [pscustomobject]@{ language = 'rus'; title = 'Russian' }
+                    }
+                )
+                format = [pscustomobject]@{}
+            }
+
+            Mock Get-HlsMediaInfo {
+                if ($SourcePath -eq 'D:\external.mka') { return $externalAudioInfo }
+                return $script:mockMediaInfo
+            }
+            Mock Get-MediaStoragePlan { [pscustomobject]@{ Backend = 'minio' } }
+            Mock Convert-PathForFFmpegExec { param($Path) $Path }
+            Mock Format-FilePath { param($Path) $Path }
+            Mock Write-Host {}
+            Mock Read-HlsInput {
+                if ($Prompt -eq 'Enter external audio index (Enter = auto)') { return '1' }
+                if ($Prompt -like 'Transcode AC3 audio to AAC?*') { return 'n' }
+                throw "Unexpected prompt: $Prompt"
+            }
+
+            $result = @(Invoke-HlsConversion `
+                -NameMovie 'demo' `
+                -SourcePath 'D:\video.mkv' `
+                -OutputPath 'D:\out' `
+                -S3Storage '1' `
+                -MediaType 'series' `
+                -ReEncode $false `
+                -IncreaseVol $false `
+                -UseExternalAudio $true `
+                -ExternalAudioPath 'D:\external.mka' `
+                -UseHardsub $false `
+                -DryRun)
+
+            $convertResult = $result | Where-Object { $_ -is [psobject] -and $_.PSTypeNames -contains 'HlsConvertResult' } | Select-Object -Last 1
+            ($convertResult.FfmpegArgs -join ' ') | Should -BeLike '* -map 1:a:1 *'
+            Assert-MockCalled Read-HlsInput -Exactly 1 -ParameterFilter { $Prompt -eq 'Enter external audio index (Enter = auto)' }
+        }
+
         It "keeps non AC3 audio behavior unchanged when AC3 to AAC transcoding is requested" {
             Mock Get-HlsMediaInfo { $script:mockMediaInfo }
             Mock Get-MediaStoragePlan {
@@ -638,6 +694,71 @@ Describe "Hls-Converter" {
             }
             Assert-MockCalled Invoke-HlsConversion -Exactly 1 -ParameterFilter {
                 $SourcePath -eq $episodeTwo -and $ExternalAudioPath -eq $audioTwo -and $TranscodeAc3ToAac
+            }
+        }
+
+        It "asks once for the external audio track and reuses it for every queue item" {
+            $queueFolder = Join-Path $TestDrive 'queue-audio'
+            $outputBase = Join-Path $TestDrive 'out-audio'
+            New-Item -ItemType Directory -Path $queueFolder -Force | Out-Null
+            New-Item -ItemType Directory -Path $outputBase -Force | Out-Null
+            $episodeOne = Join-Path $queueFolder 'show.s01e01.mkv'
+            $episodeTwo = Join-Path $queueFolder 'show.s01e02.mkv'
+            $audioOne = Join-Path $queueFolder 'show.s01e01.mka'
+            $audioTwo = Join-Path $queueFolder 'show.s01e02.mka'
+            New-Item -ItemType File -Path $episodeOne -Force | Out-Null
+            New-Item -ItemType File -Path $episodeTwo -Force | Out-Null
+            New-Item -ItemType File -Path $audioOne -Force | Out-Null
+            New-Item -ItemType File -Path $audioTwo -Force | Out-Null
+
+            Mock Get-HlsMediaInfo { $script:mockMediaInfo }
+            Mock Invoke-HlsConversion {
+                [pscustomobject]@{
+                    PSTypeName = 'HlsConvertResult'
+                    Success = $true
+                    SourcePath = $SourcePath
+                    StoragePlan = [pscustomobject]@{ Backend = 'minio'; OutputPath = $OutputPath }
+                }
+            }
+            Mock Start-UploadJob {
+                [pscustomobject]@{
+                    Job = [pscustomobject]@{ Id = 1; State = 'Completed' }
+                    Backend = 'minio'
+                    TargetPath = 'media/series/demo'
+                }
+            }
+            Mock Receive-CompletedUploadJob {
+                $UploadJobs.Clear()
+                @()
+            }
+            Mock Wait-ForUploadSlot { @() }
+            Mock Read-HlsYesNo { $Prompt -like 'Continue with this queue?*' }
+            Mock Read-HlsChoice {
+                if ($Prompt -like 'Audio source:*') { return '1' }
+                return $Default
+            }
+            Mock Read-HlsInput {
+                if ($Prompt -eq 'Enter the external audio file for the first episode') { return $audioOne }
+                if ($Prompt -eq 'Enter external audio index (Enter = auto)') { return '1' }
+                throw "Unexpected prompt: $Prompt"
+            }
+            Mock Write-Host {}
+
+            Invoke-HlsQueueWorkflow `
+                -FirstVideoPath $episodeOne `
+                -OutputPath $outputBase `
+                -NameMovie 'demo' `
+                -S3Storage '1' `
+                -MediaType 'series' `
+                -TranscodeAc3ToAac `
+                -DryRun | Out-Null
+
+            Assert-MockCalled Read-HlsInput -Exactly 1 -ParameterFilter { $Prompt -eq 'Enter external audio index (Enter = auto)' }
+            Assert-MockCalled Invoke-HlsConversion -Exactly 1 -ParameterFilter {
+                $SourcePath -eq $episodeOne -and $ExternalAudioPath -eq $audioOne -and $ExternalAudioIndex -eq 1
+            }
+            Assert-MockCalled Invoke-HlsConversion -Exactly 1 -ParameterFilter {
+                $SourcePath -eq $episodeTwo -and $ExternalAudioPath -eq $audioTwo -and $ExternalAudioIndex -eq 1
             }
         }
 

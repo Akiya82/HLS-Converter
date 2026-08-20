@@ -11,6 +11,7 @@ param(
     [Nullable[bool]]$IncreaseVol,
     [Nullable[bool]]$UseExternalAudio,
     [string]$ExternalAudioPath,
+    [Nullable[int]]$ExternalAudioIndex,
     [Nullable[int]]$InternalAudioIndex,
     [switch]$TranscodeAc3ToAac,
     [Nullable[bool]]$UseHardsub,

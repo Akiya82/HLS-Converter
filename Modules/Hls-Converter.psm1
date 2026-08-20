@@ -412,6 +412,40 @@ function Get-FirstPreferredAudioStream {
     return $primaryAudio
 }
 
+function Select-ExternalAudioIndex {
+    [CmdletBinding()]
+    param(
+        [string]$ExternalAudioPath,
+        [hashtable]$PromptState,
+        [switch]$NonInteractive
+    )
+
+    if ($NonInteractive -or [string]::IsNullOrWhiteSpace($ExternalAudioPath)) {
+        return $null
+    }
+
+    $audioStreams = @((Get-HlsMediaInfo -SourcePath $ExternalAudioPath).streams | Where-Object { $_.codec_type -eq 'audio' })
+    # A single track leaves nothing to choose; $null keeps the caller on auto-selection.
+    if ($audioStreams.Count -le 1) {
+        return $null
+    }
+
+    Write-Host "Audio tracks in the external file (ffmpeg stream index):" -ForegroundColor Green
+    foreach ($stream in $audioStreams) {
+        $lang = if ($stream.tags.language) { $stream.tags.language } else { 'unknown' }
+        $layout = if ($stream.channel_layout) { $stream.channel_layout } else { 'unknown' }
+        $title = if ($stream.tags.title) { $stream.tags.title } else { 'untitled' }
+        Write-Host "Index $($stream.index): $lang, $layout, $($stream.codec_name), $title"
+    }
+
+    $value = Read-HlsInput -PromptState $PromptState -Prompt 'Enter external audio index (Enter = auto)' -NonInteractive:$NonInteractive
+    if ([string]::IsNullOrWhiteSpace($value)) {
+        return $null
+    }
+
+    return [int]$value
+}
+
 function New-AudioSelectionProfile {
     [CmdletBinding()]
     param([object]$AudioStream)
@@ -448,7 +482,7 @@ function Format-AudioSelectionProfile {
     return ($parts -join ', ')
 }
 
-function Resolve-InternalAudioSelection {
+function Resolve-AudioStreamSelection {
     [CmdletBinding()]
     param(
         [array]$AudioStreams,
@@ -458,13 +492,13 @@ function Resolve-InternalAudioSelection {
     )
 
     if (-not $AudioStreams) {
-        throw "No internal audio tracks were found for: $VideoPath"
+        throw "No audio tracks were found for: $VideoPath"
     }
 
     if ($SelectionMode -eq 'internal-auto') {
         $selectedStream = Get-FirstPreferredAudioStream $AudioStreams
         if (-not $selectedStream) {
-            throw "Unable to automatically select an internal audio track for: $VideoPath"
+            throw "Unable to automatically select an audio track for: $VideoPath"
         }
 
         return [pscustomobject]@{
@@ -526,7 +560,7 @@ function Resolve-InternalAudioSelection {
         }
     }
 
-    throw "Unable to match an internal audio track for '$VideoPath'. Expected profile: $(Format-AudioSelectionProfile $ReferenceProfile)"
+    throw "Unable to match an audio track for '$VideoPath'. Expected profile: $(Format-AudioSelectionProfile $ReferenceProfile)"
 }
 
 function Get-AudioChannelCount {
@@ -590,7 +624,8 @@ function Resolve-SelectedAudioSource {
         [array]$AudioStreams,
         [object]$PrimaryAudio,
         [bool]$UseExternalAudio,
-        [string]$ExternalAudioPath
+        [string]$ExternalAudioPath,
+        [Nullable[int]]$ExternalAudioIndex
     )
 
     if ($UseExternalAudio) {
@@ -599,14 +634,33 @@ function Resolve-SelectedAudioSource {
         }
 
         $externalMediaInfo = Get-HlsMediaInfo -SourcePath $ExternalAudioPath
-        $externalAudioStream = $externalMediaInfo.streams | Where-Object { $_.codec_type -eq 'audio' } | Select-Object -First 1
-        if (-not $externalAudioStream) {
+        $externalAudioStreams = @($externalMediaInfo.streams | Where-Object { $_.codec_type -eq 'audio' })
+        if ($externalAudioStreams.Count -eq 0) {
             throw "No audio tracks were found in external audio file: $ExternalAudioPath"
+        }
+
+        $externalAudioStream = if ($null -ne $ExternalAudioIndex) {
+            $externalAudioStreams | Where-Object { [int]$_.index -eq [int]$ExternalAudioIndex } | Select-Object -First 1
+        }
+        else {
+            Get-FirstPreferredAudioStream $externalAudioStreams
+        }
+        if (-not $externalAudioStream) {
+            throw "Audio track with index $ExternalAudioIndex was not found in external audio file: $ExternalAudioPath"
+        }
+
+        # -map addresses the track by its ordinal among the file's audio streams, not by
+        # its ffprobe stream index, so a container with video/subtitles ahead of the wanted
+        # track still maps correctly.
+        $externalIndices = @($externalAudioStreams | ForEach-Object { [int]$_.index })
+        $externalOrdinal = [array]::IndexOf($externalIndices, [int]$externalAudioStream.index)
+        if ($externalOrdinal -lt 0) {
+            throw "Unable to resolve ffmpeg audio ordinal for external stream index $($externalAudioStream.index)."
         }
 
         return [pscustomobject]@{
             Stream = $externalAudioStream
-            MapSpecifier = '1:a:0'
+            MapSpecifier = "1:a:$externalOrdinal"
             Description = "external audio file '$ExternalAudioPath'"
         }
     }
@@ -903,6 +957,7 @@ function Invoke-HlsConversion {
         [Nullable[bool]]$IncreaseVol,
         [Nullable[bool]]$UseExternalAudio,
         [string]$ExternalAudioPath,
+        [Nullable[int]]$ExternalAudioIndex,
         [Nullable[int]]$InternalAudioIndex,
         [switch]$TranscodeAc3ToAac,
         [Nullable[bool]]$UseHardsub,
@@ -953,6 +1008,7 @@ function Invoke-HlsConversion {
     $increaseVol = Resolve-HlsBoolean -Value $IncreaseVol -PromptState $promptState -Prompt 'Increase audio volume by 3dB?' -Default $false -NonInteractive:$NonInteractive
     $useExternalAudio = Resolve-HlsBoolean -Value $UseExternalAudio -PromptState $promptState -Prompt 'Use an external audio track?' -Default $false -NonInteractive:$NonInteractive
 
+    $resolvedExternalAudioIndex = $null
     if ($useExternalAudio) {
         $externalAudioPath = $ExternalAudioPath
         if ([string]::IsNullOrWhiteSpace($externalAudioPath)) {
@@ -961,6 +1017,13 @@ function Invoke-HlsConversion {
         $externalAudioPath = $externalAudioPath.Trim('"')
         if ([string]::IsNullOrWhiteSpace($externalAudioPath)) {
             throw 'External audio path is required.'
+        }
+
+        $resolvedExternalAudioIndex = if ($null -ne $ExternalAudioIndex) {
+            [int]$ExternalAudioIndex
+        }
+        else {
+            Select-ExternalAudioIndex -ExternalAudioPath $externalAudioPath -PromptState $promptState -NonInteractive:$NonInteractive
         }
     }
 
@@ -1103,7 +1166,8 @@ function Invoke-HlsConversion {
         -AudioStreams $audioStreams `
         -PrimaryAudio $primaryAudio `
         -UseExternalAudio $useExternalAudio `
-        -ExternalAudioPath $externalAudioPath
+        -ExternalAudioPath $externalAudioPath `
+        -ExternalAudioIndex $resolvedExternalAudioIndex
     $selectedAudioStream = $selectedAudioSource.Stream
     $transcodeAc3ToAac = Resolve-TranscodeAc3ToAacPreference `
         -CurrentValue:$TranscodeAc3ToAac `
@@ -1332,6 +1396,7 @@ function Invoke-HlsSingleWorkflow {
         [Nullable[bool]]$IncreaseVol,
         [Nullable[bool]]$UseExternalAudio,
         [string]$ExternalAudioPath,
+        [Nullable[int]]$ExternalAudioIndex,
         [Nullable[int]]$InternalAudioIndex,
         [switch]$TranscodeAc3ToAac,
         [Nullable[bool]]$UseHardsub,
@@ -1385,6 +1450,7 @@ function Invoke-HlsQueueWorkflow {
         [string]$S3Storage,
         [string]$MediaType,
         [Nullable[int]]$InternalAudioIndex,
+        [Nullable[int]]$ExternalAudioIndex,
         [switch]$TranscodeAc3ToAac,
         [string[]]$InputQueue,
         [string]$InputQueueJson,
@@ -1560,12 +1626,27 @@ function Invoke-HlsQueueWorkflow {
     }
 
     $firstSelectedAudioSource = $null
+    $externalAudioProfile = $null
     if ($useExternalAudio -and $externalAudioBase) {
+        $resolvedExternalAudioIndex = if ($null -ne $ExternalAudioIndex) {
+            [int]$ExternalAudioIndex
+        }
+        else {
+            Select-ExternalAudioIndex -ExternalAudioPath $externalAudioBase -PromptState $promptState -NonInteractive:$NonInteractive
+        }
+
         $firstSelectedAudioSource = Resolve-SelectedAudioSource `
             -AudioStreams $audioStreams `
             -PrimaryAudio $null `
             -UseExternalAudio $true `
-            -ExternalAudioPath $externalAudioBase
+            -ExternalAudioPath $externalAudioBase `
+            -ExternalAudioIndex $resolvedExternalAudioIndex
+
+        # Only an explicit pick is carried to the remaining episodes; auto-selection stays
+        # per file so every episode gets its own preferred track.
+        if ($null -ne $resolvedExternalAudioIndex) {
+            $externalAudioProfile = New-AudioSelectionProfile $firstSelectedAudioSource.Stream
+        }
     }
     elseif ($selectedInternalAudio) {
         $firstSelectedAudioSource = Resolve-SelectedAudioSource `
@@ -1625,11 +1706,21 @@ function Invoke-HlsQueueWorkflow {
                 throw "Unable to match an external audio file for $($videoFile.Name)"
             }
 
+            $episodeExternalAudioIndex = $null
+            if ($useExternalAudio -and $externalAudioProfile) {
+                $episodeExternalStreams = (Get-HlsMediaInfo -SourcePath $episodeAudioPath).streams | Where-Object { $_.codec_type -eq 'audio' }
+                $resolvedExternalAudio = Resolve-AudioStreamSelection -AudioStreams $episodeExternalStreams -SelectionMode 'internal-manual' -ReferenceProfile $externalAudioProfile -VideoPath $episodeAudioPath
+                $episodeExternalAudioIndex = [int]$resolvedExternalAudio.Stream.index
+                if ($resolvedExternalAudio.MatchType -ne 'same-index') {
+                    Write-Warning "External audio for '$($videoFile.Name)' used fallback '$($resolvedExternalAudio.MatchType)': $(Format-AudioSelectionProfile (New-AudioSelectionProfile $resolvedExternalAudio.Stream))"
+                }
+            }
+
             $episodeInternalAudioIndex = $null
             if (-not $useExternalAudio -and $audioSelectionMode) {
                 $episodeMediaInfo = Get-HlsMediaInfo -SourcePath $videoFile.FullName
                 $episodeAudioStreams = $episodeMediaInfo.streams | Where-Object { $_.codec_type -eq 'audio' }
-                $resolvedAudio = Resolve-InternalAudioSelection -AudioStreams $episodeAudioStreams -SelectionMode $audioSelectionMode -ReferenceProfile $selectedInternalAudioProfile -VideoPath $videoFile.FullName
+                $resolvedAudio = Resolve-AudioStreamSelection -AudioStreams $episodeAudioStreams -SelectionMode $audioSelectionMode -ReferenceProfile $selectedInternalAudioProfile -VideoPath $videoFile.FullName
                 $episodeInternalAudioIndex = [int]$resolvedAudio.Stream.index
                 if ($resolvedAudio.MatchType -notin @('same-index', 'auto')) {
                     Write-Warning "Internal audio for '$($videoFile.Name)' used fallback '$($resolvedAudio.MatchType)': $(Format-AudioSelectionProfile (New-AudioSelectionProfile $resolvedAudio.Stream))"
@@ -1674,6 +1765,7 @@ function Invoke-HlsQueueWorkflow {
                 MinioClientExecutablePath = $MinioClientExecutablePath
             }
             if ($useExternalAudio) { $invokeParams.ExternalAudioPath = [string]$episodeAudioPath }
+            if ($useExternalAudio -and $null -ne $episodeExternalAudioIndex) { $invokeParams.ExternalAudioIndex = $episodeExternalAudioIndex }
             if ($useHardsub -and $subtitleSource) { $invokeParams.SubtitleSource = $subtitleSource }
             if ($useHardsub -and $subtitleSource -eq 'external' -and $episodeSubPath) { $invokeParams.ExternalSubtitlesPath = $episodeSubPath }
 

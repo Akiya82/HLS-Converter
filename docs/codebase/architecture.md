@@ -49,6 +49,8 @@ Keep dependencies flowing inward from entrypoints to helpers. Avoid moving orche
 - resolves storage and media settings early
 - determines audio, subtitle, and encoding behavior
 - resolves the selected audio source metadata before deciding copy vs re-encode behavior
+
+External audio files are treated like internal ones: `Select-ExternalAudioIndex` probes the file and prompts for a track when it holds more than one (skipped when `-ExternalAudioIndex` is given or the run is non-interactive), and `Resolve-SelectedAudioSource` maps the chosen track by its ordinal among the file's audio streams (`1:a:N`) instead of assuming the first one. `Invoke-HlsQueueWorkflow` asks once for the first episode and reuses `Resolve-AudioStreamSelection` to find the equivalent track in each episode's matched audio file, warning when it falls back from an exact index match.
 - builds output paths and ffmpeg command shape
 - returns machine-consumable output plus a final `HlsConvertResult`
 

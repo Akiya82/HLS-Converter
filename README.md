@@ -79,6 +79,7 @@ The public scripts accept storage-related inputs explicitly:
 - `-StorageAlias`: MinIO alias/prefix, used for `mc.exe` targets
 - `-ExpireDays`: expiration metadata window used by storage helpers
 - `-MinioClientExecutablePath`: explicit path to `mc.exe`
+- `-ExternalAudioIndex`: ffprobe stream index of the track to take from the external audio file; when omitted, interactive runs list the tracks and prompt for one (files with a single track are used as is), and non-interactive runs fall back to the preferred track (5.1, then stereo, then first)
 - `-TranscodeAc3ToAac`: opt in to re-encode selected AC3 audio tracks as AAC instead of preserving current AC3 copy behavior when possible
 - `-UseAbr`: movie-only opt-in for adaptive bitrate output; produces the source resolution plus up to 2 lower rungs (from the 2160/1440/1080/720/480/360 ladder) as a single multi-variant HLS master playlist with audio muxed into every variant (self-contained variants for VRChat/AVPro players); ignored for series/music, and skipped with a warning if the source has no lower rung available
 
