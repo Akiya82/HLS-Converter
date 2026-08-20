@@ -59,15 +59,23 @@ function Read-HlsInput {
         [switch]$NonInteractive
     )
 
-    if ($PromptState.Queue -and $PromptState.Queue.Count -gt 0) {
-        return $PromptState.Queue.Dequeue()
+    $value = if ($PromptState.Queue -and $PromptState.Queue.Count -gt 0) {
+        $PromptState.Queue.Dequeue()
     }
-
-    if ($NonInteractive) {
+    elseif ($NonInteractive) {
         throw "NonInteractive: missing value for input '$Prompt'."
     }
+    else {
+        Read-Host $Prompt
+    }
 
-    return Read-Host $Prompt
+    if ($null -eq $value) {
+        return $value
+    }
+
+    # Pasted paths routinely carry surrounding quotes and stray spaces; a leading
+    # space turns "D:\..." into the non-existent drive " D".
+    return ([string]$value).Trim().Trim('"').Trim()
 }
 
 function Read-HlsYesNo {

@@ -82,6 +82,14 @@ Describe "Hls-Converter" {
             }
         }
 
+        Context "Read-HlsInput" {
+            It "strips stray whitespace and quotes from pasted paths" {
+                $state = New-HlsPromptState -InputQueue @(' D:\Temp\silent-witch\01 ', ' "\\host\share\file.mkv" ')
+                Read-HlsInput -PromptState $state -Prompt 'path' | Should -Be 'D:\Temp\silent-witch\01'
+                Read-HlsInput -PromptState $state -Prompt 'path' | Should -Be '\\host\share\file.mkv'
+            }
+        }
+
         Context "Get-AbrVariantPlan" {
             It "returns original plus two lower rungs for 1080p" {
                 $plan = Get-AbrVariantPlan -SourceHeight 1080
