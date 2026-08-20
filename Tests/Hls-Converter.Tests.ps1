@@ -90,6 +90,32 @@ Describe "Hls-Converter" {
             }
         }
 
+        Context "Get-EpisodeToken" {
+            It "extracts the EPxx episode number, not a stray number like AAC2.0" {
+                $t = Get-EpisodeToken 'Guimi.Zhi.Zhu.Tebie.Pian.Liewu.EP02.2026.1080p.WEB-DL.AAC2.0.x264-tG1R0.mkv'
+                $t.EpisodeNumber | Should -Be '02'
+            }
+            It "ignores numbers inside release tags" {
+                $b = Get-EpisodeToken 'Silent Witch - 01 [BDRip] [1xDUB, 2xMVO] [RUS+ENG Subs].mkv'
+                $t = Get-EpisodeToken 'Silent Witch - 13 [BDRip] [1xDUB, 2xMVO] [RUS+ENG Subs].mkv'
+                $b.EpisodeNumber | Should -Be '01'
+                $t.EpisodeNumber | Should -Be '13'
+                Build-OutputPath -BasePath 'D:\Temp\silent-witch\01' -BaseToken $b.Token -CurrentToken $t.Token -CurrentEpisodeNumber $t.EpisodeNumber |
+                    Should -Be 'D:\Temp\silent-witch\13'
+            }
+            It "numbers the first folder from the episode, not from the typed leaf" {
+                $b = Get-EpisodeToken 'Silent Witch - 09 [BDRip].mkv'
+                Build-OutputPath -BasePath 'D:\Temp\silent-witch\01' -BaseToken $b.Token -CurrentToken $b.Token -CurrentEpisodeNumber $b.EpisodeNumber |
+                    Should -Be 'D:\Temp\silent-witch\09'
+            }
+            It "gives distinct output folders per EPxx episode" {
+                $b = Get-EpisodeToken 'Show.EP01.2026.mkv'
+                $t = Get-EpisodeToken 'Show.EP03.2026.mkv'
+                Build-OutputPath -BasePath 'E:\tmp\show\01' -BaseToken $b.Token -CurrentToken $t.Token -CurrentEpisodeNumber $t.EpisodeNumber |
+                    Should -Be 'E:\tmp\show\03'
+            }
+        }
+
         Context "Get-AbrVariantPlan" {
             It "returns original plus two lower rungs for 1080p" {
                 $plan = Get-AbrVariantPlan -SourceHeight 1080

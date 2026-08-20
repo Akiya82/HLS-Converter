@@ -278,6 +278,22 @@ function Get-EpisodeToken {
     param([string]$Value)
 
     $name = [System.IO.Path]::GetFileNameWithoutExtension($Value)
+    # Release tags in brackets ([BDRip], [1xDUB, 2xMVO], (2024)) carry numbers that are not
+    # episode numbers, so scan without them first and only fall back to the raw name.
+    $stripped = [regex]::Replace($name, '\[[^\]]*\]|\([^)]*\)', ' ')
+    foreach ($candidate in @($stripped, $name)) {
+        $token = Find-EpisodeTokenInName $candidate
+        if ($token) { return $token }
+    }
+
+    return $null
+}
+
+function Find-EpisodeTokenInName {
+    [CmdletBinding()]
+    param([string]$Name)
+
+    $name = $Name
 
     $match = [regex]::Match($name, '(?i)S(\d{1,2})E(\d{1,3})')
     if ($match.Success) {
@@ -287,7 +303,7 @@ function Get-EpisodeToken {
         }
     }
 
-    $match = [regex]::Match($name, '(?i)\bE(\d{1,3})\b')
+    $match = [regex]::Match($name, '(?i)\bEP?(\d{1,3})\b')
     if ($match.Success) {
         return @{
             Token = $match.Value
@@ -818,18 +834,9 @@ function Build-OutputPath {
         [string]$CurrentEpisodeNumber
     )
 
-    if ($BaseToken -and $CurrentToken -and $BaseToken -ieq $CurrentToken) {
-        return $BasePath
-    }
-
-    if ($BaseToken -and $CurrentToken) {
-        $regex = [regex]::Escape($BaseToken)
-        $replaced = [regex]::Replace($BasePath, $regex, $CurrentToken, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
-        if ($replaced -ne $BasePath) {
-            return $replaced
-        }
-    }
-
+    # A numeric leaf ('...\01') is an episode slot: renumber it from the episode number for
+    # every item including the first, otherwise a queue started at episode 09 writes the first
+    # item into the typed '01' folder and the rest into 10, 11, 12...
     $leaf = Split-Path -Path $BasePath -Leaf
     $parent = Split-Path -Path $BasePath -Parent
     $leafMatch = [regex]::Match($leaf, '^(?<prefix>[A-Za-z]*)(?<num>\d+)$')
@@ -845,6 +852,19 @@ function Build-OutputPath {
             return Join-Path $parent $newLeaf
         }
     }
+
+    if ($BaseToken -and $CurrentToken -and $BaseToken -ieq $CurrentToken) {
+        return $BasePath
+    }
+
+    if ($BaseToken -and $CurrentToken) {
+        $regex = [regex]::Escape($BaseToken)
+        $replaced = [regex]::Replace($BasePath, $regex, $CurrentToken, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        if ($replaced -ne $BasePath) {
+            return $replaced
+        }
+    }
+
     if (-not $CurrentToken) {
         return $BasePath
     }
@@ -1579,6 +1599,7 @@ function Invoke-HlsQueueWorkflow {
     }
 
     $outputBaseToken = if ($firstToken) { $firstToken.Token } else { $null }
+    $usedOutputPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $uploadJobs = [System.Collections.Generic.List[object]]::new()
     $uploadResults = [System.Collections.Generic.List[object]]::new()
     $conversionFailure = $null
@@ -1590,6 +1611,9 @@ function Invoke-HlsQueueWorkflow {
             $episodeNumber = if ($token) { $token.EpisodeNumber } else { $null }
             $episodeToken = if ($token) { $token.Token } else { $null }
             $episodeOutputPath = Build-OutputPath -BasePath $outputPathBase -BaseToken $outputBaseToken -CurrentToken $episodeToken -CurrentEpisodeNumber $episodeNumber
+            if (-not $usedOutputPaths.Add($episodeOutputPath)) {
+                throw "Output path '$episodeOutputPath' is already used by an earlier queue item; '$($videoFile.Name)' would overwrite it. Check the episode numbering in the file names."
+            }
             $videoNameNorm = ConvertTo-NormalizedName $videoFile.Name
 
             $episodeAudioPath = $null
