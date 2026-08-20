@@ -6,6 +6,7 @@ param(
     [string]$S3Storage,
     [string]$MediaType,
     [Nullable[int]]$InternalAudioIndex,
+    [switch]$TranscodeAc3ToAac,
     [string[]]$InputQueue,
     [string]$InputQueueJson,
     [switch]$Debug,

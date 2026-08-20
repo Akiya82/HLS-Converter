@@ -12,6 +12,7 @@ param(
     [Nullable[bool]]$UseExternalAudio,
     [string]$ExternalAudioPath,
     [Nullable[int]]$InternalAudioIndex,
+    [switch]$TranscodeAc3ToAac,
     [Nullable[bool]]$UseHardsub,
     [ValidateSet('external', 'internal')]
     [string]$SubtitleSource,
